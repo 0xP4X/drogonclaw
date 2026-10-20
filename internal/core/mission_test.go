@@ -34,6 +34,12 @@ func TestLooksLikeReconMission(t *testing.T) {
 		t.Fatal("port scan should be a recon mission")
 	}
 
+	if p := looksLikeReconMission("find vulnerabilities in IP[192.0.2.10]"); p == nil || !p.IsValidMission {
+		t.Fatal("vulnerability hunt should be a recon mission")
+	} else if len(p.Steps) != 3 {
+		t.Fatalf("expected passive recon + port scan + vuln scan, got %+v", p.Steps)
+	}
+
 	if p := looksLikeReconMission("what is your favorite color?"); p != nil {
 		t.Fatal("plain chit-chat must NOT become a mission")
 	}
