@@ -10,7 +10,7 @@ package agent
 // Usage:
 //
 //	sm := NewSubagentManager(provider, tools, maxConcurrent)
-//	results := sm.ExecuteParallel(ctx, tasks, events)
+//	results := sm.ExecuteParallel(ctx, tasks, emit) // emit func(Event), nil-safe
 //	for _, r := range results {
 //	    // Merge results into main context
 //	}
@@ -28,13 +28,13 @@ import (
 
 // SubagentTask represents a single unit of work to be executed by a subagent.
 type SubagentTask struct {
-	ID          string         // Unique identifier for this task
-	Name        string         // Human-readable name (e.g., "Port Scan")
-	Tool        string         // Tool to execute (e.g., "run_nmap")
-	Args        map[string]any // Tool arguments
-	Context     string         // Additional context for the subagent
-	Priority    int            // Higher = runs first (default: 0)
-	DependsOn   []string       // IDs of tasks that must complete first
+	ID        string         // Unique identifier for this task
+	Name      string         // Human-readable name (e.g., "Port Scan")
+	Tool      string         // Tool to execute (e.g., "run_nmap")
+	Args      map[string]any // Tool arguments
+	Context   string         // Additional context for the subagent
+	Priority  int            // Higher = runs first (default: 0)
+	DependsOn []string       // IDs of tasks that must complete first
 }
 
 // SubagentResult holds the outcome of a subagent execution.
@@ -65,30 +65,60 @@ func NewSubagentManager(provider *Provider, tools *ToolRegistry, maxConcurrent i
 	}
 }
 
-// SpawnSubagent executes a single dedicated subagent task. If events is nil, events are ignored.
-func (sm *SubagentManager) SpawnSubagent(ctx context.Context, task SubagentTask, events chan<- Event) SubagentResult {
-	if events == nil {
-		ch := make(chan Event, 20)
-		go func() {
-			for range ch {
-			}
-		}()
-		events = ch
-	}
+// EmitFunc receives structured progress events from subagent workers. It is
+// always non-blocking on the receiving side; nil emitters are no-ops.
+type EmitFunc func(Event)
 
-	start := time.Now()
-	events <- Event{
-		Type:    EvStatus,
-		Content: fmt.Sprintf("[SUBAGENT:%s] Spawning subagent: %s...", task.ID, task.Name),
+func callEmit(fn EmitFunc, ev Event) {
+	if fn == nil {
+		return
 	}
+	fn(ev)
+}
+
+// SpawnSubagent executes a single dedicated subagent task. If emit is nil,
+// progress events are discarded.
+func (sm *SubagentManager) SpawnSubagent(ctx context.Context, task SubagentTask, emit EmitFunc) SubagentResult {
+	start := time.Now()
+	argsJSON := marshalArgs(task.Args)
+	callEmit(emit, Event{
+		Type:     EvSubagentStart,
+		TaskID:   task.ID,
+		TaskName: task.Name,
+		Tool:     task.Tool,
+		Args:     argsJSON,
+		Content:  fmt.Sprintf("[SUBAGENT:%s] Spawning subagent: %s...", task.ID, task.Name),
+	})
 
 	var output string
 	var err error
 
 	if task.Tool != "" {
-		output = sm.tools.Execute(ctx, task.Tool, marshalArgs(task.Args))
+		callEmit(emit, Event{
+			Type:     EvToolStart,
+			TaskID:   task.ID,
+			TaskName: task.Name,
+			Tool:     task.Tool,
+			Args:     argsJSON,
+		})
+		output = sm.tools.Execute(ctx, task.Tool, argsJSON)
+		err = subagentTaskError(output)
+		callEmit(emit, Event{
+			Type:     EvToolDone,
+			TaskID:   task.ID,
+			TaskName: task.Name,
+			Tool:     task.Tool,
+			Result:   output,
+			Duration: time.Since(start),
+		})
 	} else if task.Context != "" && sm.provider != nil {
-		subPrompt := fmt.Sprintf("You are a specialized pentesting subagent (%s).\nObjective: %s\nTarget context: %s\nAnalyze thoroughly and return your concise technical findings.", task.Name, task.Context, marshalArgs(task.Args))
+		callEmit(emit, Event{
+			Type:     EvSubagentProgress,
+			TaskID:   task.ID,
+			TaskName: task.Name,
+			Content:  fmt.Sprintf("Subagent %s is reasoning over the objective...", task.Name),
+		})
+		subPrompt := fmt.Sprintf("You are a specialized pentesting subagent (%s).\nObjective: %s\nTarget context: %s\nAnalyze thoroughly and return your concise technical findings.", task.Name, task.Context, argsJSON)
 		messages := []openai.ChatCompletionMessageParamUnion{
 			openai.UserMessage(subPrompt),
 		}
@@ -108,10 +138,15 @@ func (sm *SubagentManager) SpawnSubagent(ctx context.Context, task SubagentTask,
 	}
 
 	duration := time.Since(start)
-	events <- Event{
-		Type:    EvStatus,
-		Content: fmt.Sprintf("[SUBAGENT:%s] Completed %s in %s", task.ID, task.Name, duration.Round(time.Second)),
-	}
+	callEmit(emit, Event{
+		Type:     EvSubagentDone,
+		TaskID:   task.ID,
+		TaskName: task.Name,
+		Tool:     task.Tool,
+		Result:   output,
+		Duration: duration,
+		Content:  fmt.Sprintf("[SUBAGENT:%s] Completed %s in %s", task.ID, task.Name, duration.Round(time.Second)),
+	})
 
 	return SubagentResult{
 		TaskID:   task.ID,
@@ -123,8 +158,8 @@ func (sm *SubagentManager) SpawnSubagent(ctx context.Context, task SubagentTask,
 }
 
 // ExecuteParallel runs independent tasks concurrently, respecting dependencies.
-// Returns results in the order they were submitted.
-func (sm *SubagentManager) ExecuteParallel(ctx context.Context, tasks []SubagentTask, events chan<- Event) []SubagentResult {
+// Returns results in the order they were submitted. emit may be nil.
+func (sm *SubagentManager) ExecuteParallel(ctx context.Context, tasks []SubagentTask, emit EmitFunc) []SubagentResult {
 	if len(tasks) == 0 {
 		return nil
 	}
@@ -160,25 +195,49 @@ func (sm *SubagentManager) ExecuteParallel(ctx context.Context, tasks []Subagent
 			}
 		}
 
-		// Run ready tasks with concurrency limit
+		// Run ready tasks with concurrency limit — acquire inside the
+		// goroutine so the dispatch loop never blocks when len(ready) > maxConc.
 		var wg sync.WaitGroup
 		sem := make(chan struct{}, sm.maxConc)
 
 		for _, task := range ready {
 			wg.Add(1)
-			sem <- struct{}{}
 			go func(t SubagentTask) {
-				defer wg.Done()
+				sem <- struct{}{}
 				defer func() { <-sem }()
-
-				events <- Event{
-					Type:    EvStatus,
-					Content: fmt.Sprintf("[PARALLEL] Starting %s...", t.Name),
-				}
+				defer wg.Done()
 
 				start := time.Now()
-				output := sm.tools.Execute(ctx, t.Tool, marshalArgs(t.Args))
+				argsJSON := marshalArgs(t.Args)
+
+				callEmit(emit, Event{
+					Type:     EvSubagentStart,
+					TaskID:   t.ID,
+					TaskName: t.Name,
+					Tool:     t.Tool,
+					Args:     argsJSON,
+					Content:  fmt.Sprintf("[PARALLEL] Starting %s...", t.Name),
+				})
+				callEmit(emit, Event{
+					Type:     EvToolStart,
+					TaskID:   t.ID,
+					TaskName: t.Name,
+					Tool:     t.Tool,
+					Args:     argsJSON,
+				})
+
+				output := sm.tools.Execute(ctx, t.Tool, argsJSON)
+				taskErr := subagentTaskError(output)
 				duration := time.Since(start)
+
+				callEmit(emit, Event{
+					Type:     EvToolDone,
+					TaskID:   t.ID,
+					TaskName: t.Name,
+					Tool:     t.Tool,
+					Result:   output,
+					Duration: duration,
+				})
 
 				mu.Lock()
 				completed[t.ID] = true
@@ -187,13 +246,19 @@ func (sm *SubagentManager) ExecuteParallel(ctx context.Context, tasks []Subagent
 					Tool:     t.Tool,
 					Output:   output,
 					Duration: duration,
+					Error:    taskErr,
 				}
 				mu.Unlock()
 
-				events <- Event{
-					Type:    EvStatus,
-					Content: fmt.Sprintf("[PARALLEL] Completed %s in %s", t.Name, duration.Round(time.Second)),
-				}
+				callEmit(emit, Event{
+					Type:     EvSubagentDone,
+					TaskID:   t.ID,
+					TaskName: t.Name,
+					Tool:     t.Tool,
+					Result:   output,
+					Duration: duration,
+					Content:  fmt.Sprintf("[PARALLEL] Completed %s in %s", t.Name, duration.Round(time.Second)),
+				})
 			}(task)
 		}
 
@@ -233,11 +298,17 @@ func FormatResultsForLLM(results []SubagentResult) string {
 
 	for _, r := range results {
 		status := "SUCCESS"
-		if r.Error != nil {
+		switch {
+		case r.Error != nil:
 			status = "FAILED"
+		case strings.TrimSpace(r.Output) == "":
+			status = "EMPTY"
 		}
 		sb.WriteString(fmt.Sprintf("─── %s [%s] (%s) ───\n", r.TaskID, status, r.Duration.Round(time.Second)))
 		sb.WriteString(r.Output)
+		if r.Error != nil {
+			sb.WriteString(fmt.Sprintf("\nError: %v", r.Error))
+		}
 		sb.WriteString("\n\n")
 	}
 
@@ -289,6 +360,44 @@ func extractServiceFindings(output string) []string {
 	return findings
 }
 
+// subagentTaskError converts tool-level failure strings into a real error so
+// parallel results are not reported as SUCCESS when the tool failed.
+func subagentTaskError(output string) error {
+	if isErrorResult(output) {
+		return fmt.Errorf("%s", strings.TrimSpace(firstNonEmptyLine(output)))
+	}
+	return nil
+}
+
+func firstNonEmptyLine(s string) string {
+	for _, line := range strings.Split(s, "\n") {
+		if strings.TrimSpace(line) != "" {
+			return line
+		}
+	}
+	return s
+}
+
+// domainFromTarget strips scheme, port, path, and wildcard prefixes so
+// subdomain enumeration receives a bare root domain.
+func domainFromTarget(target string) string {
+	t := strings.TrimSpace(target)
+	if i := strings.Index(t, "://"); i != -1 {
+		t = t[i+3:]
+	}
+	if i := strings.IndexAny(t, "/?#"); i != -1 {
+		t = t[:i]
+	}
+	if i := strings.Index(t, "@"); i != -1 {
+		t = t[i+1:]
+	}
+	if i := strings.Index(t, ":"); i != -1 {
+		t = t[:i]
+	}
+	t = strings.TrimPrefix(t, "*.")
+	return t
+}
+
 func marshalArgs(args map[string]any) string {
 	if args == nil {
 		return "{}"
@@ -317,7 +426,7 @@ func StandardReconTasks(target string) []SubagentTask {
 			ID:       "subdomain_enum",
 			Name:     "Subdomain Enumeration",
 			Tool:     "run_subfinder",
-			Args:     map[string]any{"target": target},
+			Args:     map[string]any{"domain": domainFromTarget(target)},
 			Priority: 10,
 		},
 		{
@@ -344,31 +453,31 @@ func FullWebReconTasks(target string) []SubagentTask {
 			ID:       "subdomain_enum",
 			Name:     "Subdomain Enumeration",
 			Tool:     "run_subfinder",
-			Args:     map[string]any{"target": target},
+			Args:     map[string]any{"domain": domainFromTarget(target)},
 			Priority: 10,
 		},
 		{
-			ID:       "web_probe",
-			Name:     "Web Probing",
-			Tool:     "run_httpx",
-			Args:     map[string]any{"target": target},
-			Priority: 5,
+			ID:        "web_probe",
+			Name:      "Web Probing",
+			Tool:      "run_httpx",
+			Args:      map[string]any{"target": target},
+			Priority:  5,
 			DependsOn: []string{"subdomain_enum"},
 		},
 		{
-			ID:       "dir_bruteforce",
-			Name:     "Directory Bruteforce",
-			Tool:     "run_gobuster",
-			Args:     map[string]any{"target": target, "mode": "dir"},
-			Priority: 5,
+			ID:        "dir_bruteforce",
+			Name:      "Directory Bruteforce",
+			Tool:      "run_gobuster",
+			Args:      map[string]any{"target": target, "mode": "dir"},
+			Priority:  5,
 			DependsOn: []string{"port_scan"},
 		},
 		{
-			ID:       "vuln_scan",
-			Name:     "Vulnerability Scan",
-			Tool:     "run_nuclei",
-			Args:     map[string]any{"target": target, "severity": "critical,high"},
-			Priority: 5,
+			ID:        "vuln_scan",
+			Name:      "Vulnerability Scan",
+			Tool:      "run_nuclei",
+			Args:      map[string]any{"target": target, "severity": "critical,high"},
+			Priority:  5,
 			DependsOn: []string{"port_scan"},
 		},
 	}
@@ -388,7 +497,7 @@ func CloudTasks(target string) []SubagentTask {
 			ID:       "dns_enumeration",
 			Name:     "DNS Enumeration",
 			Tool:     "run_subfinder",
-			Args:     map[string]any{"target": target},
+			Args:     map[string]any{"domain": domainFromTarget(target)},
 			Priority: 10,
 		},
 		{

@@ -194,6 +194,7 @@ func groundingCorrections(final string, recs []toolOutputEvidence) string {
 	warns = append(warns, inventedMACWarnings(final, facts)...)
 	warns = append(warns, wirelessDenialWarning(final, facts)...)
 	warns = append(warns, ungroundedOSINTWarnings(final, recs)...)
+	warns = append(warns, unverifiedImpactWarnings(final, recs)...)
 
 	if len(warns) == 0 {
 		return ""
@@ -202,6 +203,64 @@ func groundingCorrections(final string, recs []toolOutputEvidence) string {
 		warns = warns[:5]
 	}
 	return "the summary makes claims that contradict the recorded tool evidence:\n- " + strings.Join(warns, "\n- ")
+}
+
+// impactClaims maps a claim category in the final answer to the evidence that
+// would have to appear verbatim in tool output for the claim to be grounded.
+var impactClaims = []struct {
+	claim    *regexp.Regexp
+	evidence *regexp.Regexp
+	label    string
+}{
+	{regexp.MustCompile(`(?i)\b(?:gained|obtained|got|have)\s+(?:a\s+)?root\b|\broot\s+(?:access|shell|privileges?)\b`),
+		regexp.MustCompile(`(?i)(uid=0|root@|#\s*$|NT AUTHORITY\\SYSTEM|administrator)`), "root/administrator access"},
+	{regexp.MustCompile(`(?i)\b(?:obtained|got|captured|have)\s+(?:a\s+)?(?:reverse\s+)?shell\b|\bshell\s+(?:obtained|established|caught)\b`),
+		regexp.MustCompile(`(?i)(shell|session|connected|uid=|cmd\.exe|powershell)`), "an interactive shell"},
+	{regexp.MustCompile(`(?i)\bcredentials?\s+(?:found|discovered|extracted|dumped|obtained|valid)\b|\blogin\s+(?:succeeded|successful)\b`),
+		regexp.MustCompile(`(?i)(password|passwd|pwd|hash|ntlm|token|login successful|authenticated)`), "valid credentials"},
+	{regexp.MustCompile(`(?i)\b(?:successfully\s+)?exploited\b|\bexploitation\s+(?:succeeded|successful)\b`),
+		regexp.MustCompile(`(?i)(vulnerable|confirmed|exploit|uid=|shell|session|authenticated)`), "successful exploitation"},
+}
+
+// unverifiedImpactWarnings flags claims of compromise that no recorded tool
+// output supports. This catches the classic "I got root" narrative drift.
+func unverifiedImpactWarnings(final string, recs []toolOutputEvidence) []string {
+	var warns []string
+	for _, c := range impactClaims {
+		if !c.claim.MatchString(final) {
+			continue
+		}
+		// Only consider output from execution tools; model-authored prose and
+		// fetched pages cannot attest to target compromise.
+		supported := false
+		for _, r := range recs {
+			if isModelAuthoredTool(r.tool) {
+				continue
+			}
+			if c.evidence.MatchString(r.output) {
+				supported = true
+				break
+			}
+		}
+		if !supported {
+			warns = append(warns, fmt.Sprintf("claimed %s, but no recorded tool output shows it — report it as unverified or run the confirming tool first", c.label))
+		}
+		if len(warns) >= 2 {
+			break
+		}
+	}
+	return warns
+}
+
+// isModelAuthoredTool reports tools whose output is written by the model or an
+// outside page rather than produced by an executed security tool.
+func isModelAuthoredTool(name string) bool {
+	switch name {
+	case "web_search", "fetch_url", "deep_research", "ask_operator", "save_document",
+		"create_skill", "update_directive", "update_neural_memory", "todo_write", "spawn_subagent":
+		return true
+	}
+	return strings.HasPrefix(name, "osint_")
 }
 
 // ungroundedOSINTWarnings flags ungrounded persona/repo synthesis when OSINT tools

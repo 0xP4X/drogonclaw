@@ -30,7 +30,7 @@ func NewSwarmCommander(provider *Provider, tools *ToolRegistry, sysPrompt, sessi
 
 func (s *SwarmCommander) ExecuteSwarm(ctx context.Context, mission string, events chan<- Event) (string, error) {
 	events <- Event{Type: EvStatus, Content: "Commander analyzing mission for swarm distribution..."}
-	
+
 	// Fast generation of tasks without parsing JSON structure
 	tasks, err := s.splitMission(ctx, mission)
 	if err != nil {
@@ -51,11 +51,11 @@ func (s *SwarmCommander) ExecuteSwarm(ctx context.Context, mission string, event
 		wg.Add(1)
 		go func(idx int, t string) {
 			defer wg.Done()
-			
+
 			// We must drain the orchestrator's event channel or it blocks
 			agentEvents := make(chan Event, 32)
 			orch := NewOrchestrator(s.provider, s.tools, s.sysPrompt, fmt.Sprintf("%s-agent-%d", s.sessionID, idx), s.graph, 100)
-			
+
 			var finalOutput string
 			go func() {
 				for e := range agentEvents {
@@ -114,7 +114,7 @@ Mission: %s`, mission)
 			tasks = append(tasks, clean)
 		}
 	}
-	
+
 	if len(tasks) == 0 {
 		return []string{mission}, nil
 	}

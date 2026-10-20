@@ -15,7 +15,6 @@ type providerInfo struct {
 	configKey string
 	hasKey    bool
 	baseURL   string
-	latency   string
 	status    string
 }
 
@@ -52,17 +51,10 @@ func (m *Model) handleProvidersCommand(_ string) (*Model, tea.Cmd) {
 			hasKey:    true, // local, no key required
 			baseURL:   m.cfg.GetString("OLLAMA_BASE_URL"),
 		},
-		{
-			name:      "9router",
-			configKey: "NINEROUTER_API_KEY",
-			hasKey:    m.cfg.GetNineRouterAPIKey() != "",
-			baseURL:   "https://api.9router.ai/v1",
-		},
 	}
 
 	activeProvider := m.cfg.GetProvider()
 	activeModel := m.cfg.GetModel()
-	routerMode := m.cfg.GetRouterMode()
 
 	var sb strings.Builder
 	sb.WriteString("\n")
@@ -72,8 +64,6 @@ func (m *Model) handleProvidersCommand(_ string) (*Model, tea.Cmd) {
 	// Active provider banner
 	sb.WriteString(fmt.Sprintf("  %-16s %s\n", SidebarLabelStyle.Render("Active"),
 		SidebarValueStyle.Render(fmt.Sprintf("%s / %s", activeProvider, truncate(activeModel, 32)))))
-	sb.WriteString(fmt.Sprintf("  %-16s %s\n", SidebarLabelStyle.Render("Router"),
-		SidebarValueStyle.Render(strings.ToUpper(routerMode))))
 	sb.WriteString("\n")
 
 	// Table header
@@ -116,6 +106,7 @@ func (m *Model) handleProvidersCommand(_ string) (*Model, tea.Cmd) {
 
 	sb.WriteString("\n")
 	sb.WriteString(HintDescStyle.Render("  Tip: configure keys via /setup or edit ~/.drogonclaw/config.json") + "\n")
+	sb.WriteString(HintDescStyle.Render("  Model for the active provider: /models — live picker, applies instantly") + "\n")
 	sb.WriteString(HintDescStyle.Render("  Switch provider: set AI_PROVIDER in config, then /setup or restart") + "\n")
 	if m.tracker != nil {
 		total := m.tracker.Total()

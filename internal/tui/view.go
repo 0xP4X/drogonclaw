@@ -9,6 +9,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/0xP4X/drogonclaw-go/internal/agent"
 	"github.com/0xP4X/drogonclaw-go/internal/core"
 	"github.com/0xP4X/drogonclaw-go/internal/skills"
 	"github.com/charmbracelet/lipgloss"
@@ -187,6 +188,16 @@ func (m Model) renderExecutingLine() string {
 		parts = append(parts, stepStyle.Render(fmt.Sprintf("step %d/%d", m.stepCount, m.totalSteps)))
 	}
 
+	if len(m.todos) > 0 {
+		done, _, _ := todoCounts(m.todos)
+		todoStyle := lipgloss.NewStyle().Foreground(m.theme.Accent)
+		if done == len(m.todos) {
+			todoStyle = lipgloss.NewStyle().Foreground(m.theme.Success)
+		}
+		parts = append(parts, sep)
+		parts = append(parts, todoStyle.Render(fmt.Sprintf("☑ %d/%d", done, len(m.todos))))
+	}
+
 	if tool != "" {
 		toolStyle := lipgloss.NewStyle().Foreground(m.theme.Accent)
 		parts = append(parts, sep)
@@ -205,9 +216,99 @@ func (m Model) renderExecutingLine() string {
 		Render(line)
 }
 
+// renderThinkingBlock renders model reasoning as a compact dim block behind a
+// left rule (opencode's intended thinking-block design). Verbose reasoning is
+// head-truncated with a line count so one model cannot flood the transcript.
+func (m *Model) renderThinkingBlock(text string) string {
+	text = strings.TrimSpace(text)
+	if text == "" {
+		return ""
+	}
+	border := lipgloss.NewStyle().Foreground(m.theme.BorderSubtle).Render("┃")
+	header := lipgloss.NewStyle().Foreground(m.theme.TextMuted).Bold(true).Render("Thinking")
+	body := lipgloss.NewStyle().Foreground(m.theme.TextDim).Italic(true)
+
+	lines := strings.Split(text, "\n")
+	const maxBody = 8
+	var sb strings.Builder
+	sb.WriteString(border + " " + header)
+	sb.WriteString("\n")
+	shown := 0
+	for _, raw := range lines {
+		if shown >= maxBody {
+			break
+		}
+		line := strings.TrimRight(raw, " \t")
+		if strings.TrimSpace(line) == "" {
+			continue
+		}
+		sb.WriteString(border + " " + body.Render(truncateVisible(line, max(20, m.width-6))))
+		sb.WriteString("\n")
+		shown++
+	}
+	if remaining := countNonBlank(lines) - shown; remaining > 0 {
+		sb.WriteString(border + " " + body.Render(fmt.Sprintf("… +%d more lines", remaining)))
+		sb.WriteString("\n")
+	}
+	return strings.TrimRight(sb.String(), "\n")
+}
+
+func countNonBlank(lines []string) int {
+	n := 0
+	for _, l := range lines {
+		if strings.TrimSpace(l) != "" {
+			n++
+		}
+	}
+	return n
+}
+
+// renderTodoRows renders task-list rows opencode-style: ✓ completed (dimmed +
+// struck through), ◐ in progress (accent, shows active_form), ○ pending.
+func (m *Model) renderTodoRows(maxItems, width int) []string {
+	if len(m.todos) == 0 {
+		return nil
+	}
+	limit := min(maxItems, len(m.todos))
+	rows := make([]string, 0, limit+1)
+	for i := 0; i < limit; i++ {
+		t := m.todos[i]
+		label := t.Content
+		icon := "○"
+		style := lipgloss.NewStyle().Foreground(m.theme.TextMuted)
+		iconStyle := style
+		switch t.Status {
+		case agent.TodoCompleted:
+			icon = "✓"
+			style = lipgloss.NewStyle().Foreground(m.theme.TextDim).Strikethrough(true)
+			iconStyle = lipgloss.NewStyle().Foreground(m.theme.Success)
+		case agent.TodoInProgress:
+			icon = "◐"
+			style = lipgloss.NewStyle().Foreground(m.theme.Accent).Bold(true)
+			iconStyle = style
+			if t.ActiveForm != "" {
+				label = t.ActiveForm
+			}
+		}
+		rows = append(rows, " "+iconStyle.Render(icon)+" "+style.Render(truncateVisible(label, max(8, width-4))))
+	}
+	if len(m.todos) > limit {
+		rows = append(rows, " "+lipgloss.NewStyle().Foreground(m.theme.TextDim).Render(fmt.Sprintf("… +%d more", len(m.todos)-limit)))
+	}
+	return rows
+}
+
 func (m *Model) renderContentArea() string {
 	m.viewport.Width = m.layout.contentWidth
 	m.viewport.Height = m.layout.contentHeight
+
+	if m.showModelPicker {
+		return m.renderModelPicker(m.layout.mainWidth, m.layout.contentHeight)
+	}
+
+	if m.showSubagents {
+		return m.renderSubagentsPanel(m.layout.mainWidth, m.layout.contentHeight)
+	}
 
 	var base string
 
@@ -253,10 +354,25 @@ func (m *Model) renderStatusBar() string {
 	phaseLabel := lipgloss.NewStyle().Foreground(m.theme.TextMuted).Render(strings.ToUpper(m.phase))
 	parts = append(parts, phaseLabel)
 
+	if m.mouseClicks {
+		parts = append(parts, sep)
+		parts = append(parts, lipgloss.NewStyle().Foreground(m.theme.Accent).Render("🖱 mouse"))
+	}
+
 	if m.stepCount > 0 && m.width >= 50 {
 		parts = append(parts, sep)
 		stepLabel := lipgloss.NewStyle().Foreground(m.theme.TextDim).Render(fmt.Sprintf("step %d/%d", m.stepCount, m.totalSteps))
 		parts = append(parts, stepLabel)
+	}
+
+	if len(m.todos) > 0 && m.width >= 50 {
+		done, _, _ := todoCounts(m.todos)
+		parts = append(parts, sep)
+		todoStyle := lipgloss.NewStyle().Foreground(m.theme.Accent)
+		if done == len(m.todos) {
+			todoStyle = lipgloss.NewStyle().Foreground(m.theme.Success).Bold(true)
+		}
+		parts = append(parts, todoStyle.Render(fmt.Sprintf("☑ %d/%d", done, len(m.todos))))
 	}
 
 	if m.width >= 60 {
@@ -340,7 +456,8 @@ func (m Model) renderInputLine() string {
 			HintDescStyle.Render("  [?] help  "),
 			HintDescStyle.Render("[Ctrl+P] palette  "),
 			HintDescStyle.Render("[Ctrl+B] sidebar  "),
-			HintDescStyle.Render("[Ctrl+S] status"),
+			HintDescStyle.Render("[Ctrl+S] status  "),
+			HintDescStyle.Render("[F8] mouse/select"),
 		}
 		lines = append(lines, strings.Join(shortcuts, ""))
 	}
@@ -437,10 +554,11 @@ func (m Model) viewportDimensions() (width, height int) {
 	return vpWidth, vpHeight
 }
 
-func (m Model) renderSidebar(width, height int) string {
+func (m *Model) renderSidebar(width, height int) string {
 	if width <= 0 {
 		return ""
 	}
+	m.sidebarSubagentHits = m.sidebarSubagentHits[:0]
 
 	innerWidth := max(8, width-sidebarPadX*2-2)
 	// Reserve 2 lines for padding, clip content to height so sidebar never
@@ -521,6 +639,23 @@ func (m Model) renderSidebar(width, height int) string {
 				_ = row("Tokens", SidebarValueStyle.Render(fmt.Sprintf("%s · $%.4f", tokStr, cost)))
 			}
 		}
+	}
+
+	// TASKS — live mission task list maintained via todo_write (opencode-style)
+	if len(m.todos) > 0 && lineCount+3 < maxLines {
+		done, _, _ := todoCounts(m.todos)
+		if section(fmt.Sprintf("TASKS  %d/%d", done, len(m.todos))) {
+			for _, r := range m.renderTodoRows(8, innerWidth) {
+				if !addLine(r) {
+					break
+				}
+			}
+		}
+	}
+
+	// SUBAGENTS — live delegated tasks (click a row for details)
+	if len(m.subagents) > 0 && lineCount+2 < maxLines {
+		m.renderSidebarSubagents(addLine, &lineCount, innerWidth, m.contentTopY()+1)
 	}
 
 	// TOOLS — last 3 only, not 5; overflow hint
@@ -667,6 +802,30 @@ func wrapStyledLine(line string, width int) string {
 	return strings.Join(lines, "\n")
 }
 
+// invalidateWrapCache forces the next viewport build to re-wrap every line.
+// Required whenever lines are inserted/removed/replaced in bulk.
+func (m *Model) invalidateWrapCache() {
+	m.wrapCache = nil
+	m.wrapWidth = 0
+}
+
+// wrappedLines returns m.lines wrapped to width, re-wrapping only lines that
+// were added or changed since the last call. This keeps append fresh O(1)
+// amortized instead of re-wrapping the entire scrollback on every line.
+func (m *Model) wrappedLines(width int) []string {
+	if width <= 4 {
+		return m.lines
+	}
+	if width != m.wrapWidth || len(m.wrapCache) > len(m.lines) {
+		m.wrapCache = make([]string, 0, len(m.lines))
+		m.wrapWidth = width
+	}
+	for i := len(m.wrapCache); i < len(m.lines); i++ {
+		m.wrapCache = append(m.wrapCache, wrapStyledLine(m.lines[i], width))
+	}
+	return m.wrapCache
+}
+
 func (m *Model) updateViewportContent() {
 	vpWidth := m.viewport.Width
 	vpHeight := m.viewport.Height
@@ -679,11 +838,7 @@ func (m *Model) updateViewportContent() {
 
 	var base string
 	if vpWidth > 4 {
-		wrapped := make([]string, len(m.lines))
-		for i, line := range m.lines {
-			wrapped[i] = wrapStyledLine(line, vpWidth)
-		}
-		base = strings.Join(wrapped, "\n")
+		base = strings.Join(m.wrappedLines(vpWidth), "\n")
 		if m.executing && m.currentResponse != "" {
 			base += "\n" + wrapStyledLine(m.renderAgentResponseString(m.currentResponse), vpWidth)
 		}
@@ -717,11 +872,7 @@ func (m *Model) updateViewportWithLayout(layout tuiLayout) {
 
 	var base string
 	if vpWidth > 4 {
-		wrapped := make([]string, len(m.lines))
-		for i, line := range m.lines {
-			wrapped[i] = wrapStyledLine(line, vpWidth)
-		}
-		base = strings.Join(wrapped, "\n")
+		base = strings.Join(m.wrappedLines(vpWidth), "\n")
 		if m.executing && m.currentResponse != "" {
 			base += "\n" + wrapStyledLine(m.renderAgentResponseString(m.currentResponse), vpWidth)
 		}
@@ -763,6 +914,8 @@ func (m *Model) appendLine(raw string) {
 	}
 	if len(m.lines) > maxOutputLines {
 		m.lines = truncateOutput(m.lines)
+		m.invalidateWrapCache()
+		m.invalidateSubagentLineIndices()
 	}
 
 	m.updateViewportContent()
@@ -1017,8 +1170,6 @@ var configKeys = []cmdHint{
 	{cmd: "THEME", desc: "Color theme (dark/light/dracula/nord/gruvbox)"},
 	{cmd: "AI_PROVIDER", desc: "AI provider (openrouter/nvidia/openai/gemini/ollama)"},
 	{cmd: "AI_MODEL", desc: "Model name for current provider"},
-	{cmd: "ROUTER_MODE", desc: "Routing mode (auto/local/9router/off)"},
-	{cmd: "NINEROUTER_API_KEY", desc: "9Router API key"},
 }
 
 func matchConfigHints(input string) []cmdHint {
@@ -1114,6 +1265,7 @@ func renderHelp() string {
 		{"PgUp/Dn", "Page scroll"},
 		{"Tab", "Accept command suggestion"},
 		{"Enter", "Submit"},
+		{"F8", "Toggle mouse capture (off = select & copy text)"},
 	}
 	for _, k := range keyboard {
 		pad := strings.Repeat(" ", max(1, 22-len(k.cmd)))
@@ -1125,6 +1277,12 @@ func renderHelp() string {
 	leader := []cmdHint{
 		{"b", "Toggle sidebar"},
 		{"n", "Start a new session"},
+		{"s", "Live subagent task panel"},
+		{"l", "Session timeline"},
+		{"m", "Pick model for active provider"},
+		{"t", "Switch theme"},
+		{"e", "Compose prompt in $EDITOR"},
+		{"x", "Copy/export transcript"},
 		{"q", "Quit"},
 	}
 	for _, k := range leader {

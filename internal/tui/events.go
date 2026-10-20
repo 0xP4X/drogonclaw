@@ -18,11 +18,32 @@ type WelcomeBannerMsg struct {
 func (m *Model) handleAgentEvent(ev agent.Event) []tea.Cmd {
 	var cmds []tea.Cmd
 
+	// Structured subagent activity is tracked as live entries (sidebar + panel)
+	// and also annotated inline in the transcript.
+	if m.handleSubagentEvent(ev) {
+		cmds = append(cmds, waitForEvent(m.eventsCh()))
+		return cmds
+	}
+
 	switch ev.Type {
 	case agent.EvThinking:
 		m.lastStatus = ev.Content
 		m.phase = phaseFromStatus(ev.Content, "reasoning")
 		m.phaseDetail = ev.Content
+
+	case agent.EvReasoning:
+		// Accumulate model thinking; it is flushed to the transcript as a
+		// dim "Thinking" block when the next output arrives (opencode-style).
+		m.thinkingBuf += ev.Content
+		m.phase = "reasoning"
+		m.phaseDetail = "thinking"
+
+	case agent.EvTodos:
+		m.todos = ev.Todos
+		if len(ev.Todos) > 0 {
+			done, _, _ := todoCounts(ev.Todos)
+			m.phaseDetail = fmt.Sprintf("todos %d/%d", done, len(ev.Todos))
+		}
 
 	case agent.EvPlan:
 		m.lastPlan = ev.Plan
@@ -56,6 +77,7 @@ func (m *Model) handleAgentEvent(ev agent.Event) []tea.Cmd {
 		m.phaseDetail = fmt.Sprintf("approval: %s", ev.Tool)
 
 	case agent.EvToolStart:
+		m.flushThinking()
 		if m.currentResponse != "" {
 			for _, line := range strings.Split(m.renderAgentResponseString(m.currentResponse), "\n") {
 				m.lines = append(m.lines, line)
@@ -115,15 +137,20 @@ func (m *Model) handleAgentEvent(ev agent.Event) []tea.Cmd {
 			m.completeToolDetail(ev.Result, elapsed, !isError)
 		}
 
-		// Detect and log findings
-		findings := detectFindings(ev.Result, ev.Tool)
-		for _, finding := range findings {
-			if m.sessionLog != nil {
-				m.sessionLog.LogFinding(finding.Type, finding.Description, finding.Source)
+		// Detect and log findings (task-list management is bookkeeping, not
+		// evidence — its checklist text must never be mined for findings).
+		if ev.Tool != "todo_write" {
+			findings := detectFindings(ev.Result, ev.Tool)
+			for _, finding := range findings {
+				if m.sessionLog != nil {
+					m.sessionLog.LogFinding(finding.Type, finding.Description, finding.Source)
+				}
+				// Store as "[TYPE] description (source: tool)" so /findings can show the real
+				// evidence line and where it came from, instead of a generic encapsulated badge.
+				entry := fmt.Sprintf("[%s] %s (source: %s)", strings.ToUpper(finding.Type), finding.Description, finding.Source)
+				m.findings = append(m.findings, entry)
+				m.findingCount++
 			}
-			// Accumulate in model so sidebar + /findings command can display them
-			m.findings = append(m.findings, fmt.Sprintf("[%s] %s", strings.ToUpper(finding.Type), finding.Description))
-			m.findingCount++
 		}
 
 		if isError {
@@ -132,18 +159,29 @@ func (m *Model) handleAgentEvent(ev agent.Event) []tea.Cmd {
 			m.appendLine(ToolDoneStyle.Render(fmt.Sprintf("✓ %s (%s)", ev.Tool, elapsed.Round(10*time.Millisecond))))
 		}
 
-		outputLines := sanitizeToolOutputLines(ev.Result)
-		if len(outputLines) > 0 {
-			for _, line := range outputLines {
-				line = strings.TrimLeft(line, " \t")
-				styledLine := colorizeOutputLine(truncateLine(stripXMLTags(line)))
-				m.appendLine(styledLine)
+		if ev.Tool == "todo_write" {
+			done, _, _ := todoCounts(m.todos)
+			if len(m.todos) > 0 {
+				m.appendLine(HintDescStyle.Render(fmt.Sprintf("  tasks %d/%d", done, len(m.todos))))
+			}
+			for _, row := range m.renderTodoRows(6, max(24, m.width-8)) {
+				m.appendLine(row)
+			}
+		} else {
+			outputLines := sanitizeToolOutputLines(ev.Result)
+			if len(outputLines) > 0 {
+				for _, line := range outputLines {
+					line = strings.TrimLeft(line, " \t")
+					styledLine := colorizeOutputLine(truncateLine(stripXMLTags(line)))
+					m.appendLine(styledLine)
+				}
 			}
 		}
 
 		m.activeToolLine = -1
 
 	case agent.EvToken:
+		m.flushThinking()
 		m.currentResponse += ev.Content
 		// Update viewport in real-time for streaming responses (time-based throttle)
 		if time.Since(m.lastStreamTime) >= 100*time.Millisecond {
@@ -152,6 +190,7 @@ func (m *Model) handleAgentEvent(ev agent.Event) []tea.Cmd {
 		}
 
 	case agent.EvDone:
+		m.flushThinking()
 		if m.currentResponse != "" {
 			for _, line := range strings.Split(m.renderAgentResponseString(m.currentResponse), "\n") {
 				m.lines = append(m.lines, line)
@@ -183,6 +222,7 @@ func (m *Model) handleAgentEvent(ev agent.Event) []tea.Cmd {
 		return cmds
 
 	case agent.EvError:
+		m.flushThinking()
 		m.activeToolName = ""
 		m.activeToolLine = -1
 		m.phase = "error"
@@ -208,31 +248,89 @@ func (m *Model) sessionFindingsSince(fromIdx int) []string {
 	return m.findings[fromIdx:]
 }
 
-// renderInlineFindingsBadges renders a compact one-liner badge strip for new
-// findings found during the current agent turn — shown automatically after
-// EvDone so the operator sees what was found without running /findings.
+// todoCounts tallies completed, in-progress and pending task entries.
+func todoCounts(todos []agent.Todo) (done, inProgress, pending int) {
+	for _, t := range todos {
+		switch t.Status {
+		case agent.TodoCompleted:
+			done++
+		case agent.TodoInProgress:
+			inProgress++
+		default:
+			pending++
+		}
+	}
+	return done, inProgress, pending
+}
+
+// flushThinking appends accumulated reasoning to the transcript as a dim
+// "Thinking" block and clears the buffer. No-op when nothing was buffered.
+func (m *Model) flushThinking() {
+	if strings.TrimSpace(m.thinkingBuf) == "" {
+		m.thinkingBuf = ""
+		return
+	}
+	block := m.renderThinkingBlock(m.thinkingBuf)
+	m.thinkingBuf = ""
+	if block == "" {
+		return
+	}
+	for _, line := range strings.Split(block, "\n") {
+		m.appendLine(line)
+	}
+}
+
+// renderInlineFindingsBadges renders findings inline after each run with the
+// actual evidence line and source tool — not just a generic badge. This is what
+// the user asked for: "what the ai go, i should see details of that".
 func (m *Model) renderInlineFindingsBadges(newFindings []string) string {
 	if len(newFindings) == 0 {
 		return ""
 	}
 	var parts []string
 	for _, f := range newFindings {
+		// f is "[TYPE] description (source: tool)" — split for structured rendering.
+		display, source := splitFinding(f)
+		evidence := display
+		if idx := strings.Index(display, "] "); idx >= 0 {
+			evidence = strings.TrimSpace(display[idx+2:])
+		}
+		if evidence == "" {
+			evidence = display
+		}
 		low := strings.ToLower(f)
 		var badge string
 		switch {
 		case strings.Contains(low, "[flag]") || strings.Contains(low, "flag{") || strings.Contains(low, "ctf{"):
-			badge = StatusOnStyle.Render("🚩 FLAG") + " " + HintDescStyle.Render(truncateLine(f))
+			badge = StatusOnStyle.Render("🚩 FLAG")
 		case strings.Contains(low, "[vulnerability]") || strings.Contains(low, "cve-") || strings.Contains(low, "rce") || strings.Contains(low, "sqli"):
-			badge = StatusAlertStyle.Render("⚡ VULN") + " " + HintDescStyle.Render(truncateLine(f))
+			badge = StatusAlertStyle.Render("⚡ VULN")
 		case strings.Contains(low, "[credential]") || strings.Contains(low, "password") || strings.Contains(low, "hash"):
-			badge = WarningStyle.Render("🔑 CRED") + " " + HintDescStyle.Render(truncateLine(f))
+			badge = WarningStyle.Render("🔑 CRED")
 		default:
-			badge = InfoStyle.Render("🔍 FIND") + " " + HintDescStyle.Render(truncateLine(f))
+			badge = InfoStyle.Render("🔍 INFO")
 		}
-		parts = append(parts, "  "+badge)
+		srcHint := ""
+		if source != "" {
+			srcHint = HintDescStyle.Render(fmt.Sprintf(" ← %s", source))
+		}
+		// Show the real evidence line (truncated only if absurdly long) + source.
+		parts = append(parts, fmt.Sprintf("  %s %s%s", badge, truncate(evidence, 96), srcHint))
 	}
 	header := SectionHeaderStyle.Render("  ─── Findings Detected ─────────────────────────────")
-	return header + "\n" + strings.Join(parts, "\n")
+	footer := HintDescStyle.Render("  tip: /findings for full list  ·  /timeline for raw evidence")
+	return header + "\n" + strings.Join(parts, "\n") + "\n" + footer
+}
+
+// splitFinding splits "[TYPE] description (source: tool)" into display and source.
+func splitFinding(f string) (string, string) {
+	if idx := strings.LastIndex(f, " (source:"); idx > 0 {
+		display := strings.TrimSpace(f[:idx])
+		source := strings.TrimSuffix(strings.TrimSpace(f[idx:]), ")")
+		source = strings.TrimPrefix(source, " (source:")
+		return display, strings.TrimSpace(source)
+	}
+	return f, ""
 }
 
 // processQueue launches the next queued prompt (if any) once the current task
@@ -310,14 +408,18 @@ type Finding struct {
 	Source      string
 }
 
-// Finding patterns
+// Finding patterns — tightened to avoid false positives from incidental words
+// like "No Results" / "Exploits: No Results" or agent narrative "further
+// exploitation required". Only real scanner findings should count.
 var (
-	// Vulnerability patterns
+	// Vulnerability patterns — require a concrete signal, not bare "exploit"
 	vulnPatterns = []*regexp.Regexp{
 		regexp.MustCompile(`(?i)(sql\s*injection|xss|cross.site|csrf|ssrf|xxe|lfi|rfi)`),
 		regexp.MustCompile(`(?i)(vulnerability|cve-\d{4}-\d+)`),
 		regexp.MustCompile(`(?i)(critical|high|medium|low)\s*(severity|risk|vulnerability)`),
-		regexp.MustCompile(`(?i)(exploitable|exploit)`),
+		// bare "exploit" only when it appears as a finding header or with evidence, not in prose
+		regexp.MustCompile(`(?i)\[(?:vuln|exploit|finding)\][^\n]*exploit`),
+		regexp.MustCompile(`(?i)exploitable\s+(?:vulnerability|endpoint|parameter|service)`),
 	}
 
 	// Credential patterns
@@ -343,28 +445,64 @@ var (
 	}
 )
 
-// detectFindings detects findings in tool output. At most one finding per category
-// is emitted so overlapping patterns (e.g. "SQL injection vulnerability") do not
-// produce duplicate counts. Deduplication is by category.
+// detectFindings detects findings in tool output. At most one finding per
+// category is emitted so overlapping patterns (e.g. "SQL injection vulnerability")
+// do not produce duplicate counts. Description is the full matching line (not
+// just the keyword) so /findings can show real detail.
 func detectFindings(output, tool string) []Finding {
 	var findings []Finding
 
-	// Vulnerability: first matching pattern wins
+	extractLine := func(output, match string) string {
+		for _, line := range strings.Split(output, "\n") {
+			if strings.Contains(strings.ToLower(line), strings.ToLower(match)) {
+				trimmed := strings.TrimSpace(line)
+				if len(trimmed) > 180 {
+					trimmed = trimmed[:180] + "…"
+				}
+				if trimmed != "" {
+					return trimmed
+				}
+			}
+		}
+		return strings.TrimSpace(match)
+	}
+
+	isNoResultsNoise := func(line string) bool {
+		low := strings.ToLower(line)
+		// e.g. "Exploits: No Results" or agent narrative, not a real finding
+		for _, phrase := range []string{
+			"no results", "0 results", "no exploits", "no vulnerabilities", "0 vulnerabilities",
+			"no vulnerability", "not vulnerable", "no findings", "0 findings", "no issues",
+			"no issues found", "no critical", "no high", "clean scan", "nothing found",
+		} {
+			if strings.Contains(low, phrase) {
+				return true
+			}
+		}
+		return false
+	}
+
+	// Vulnerability
 	for _, pattern := range vulnPatterns {
 		if matches := pattern.FindStringSubmatch(output); matches != nil {
+			line := extractLine(output, matches[0])
+			if isNoResultsNoise(line) {
+				continue
+			}
 			findings = append(findings, Finding{
 				Type:        "vulnerability",
-				Description: matches[0],
+				Description: line,
 				Source:      tool,
 			})
 			break
 		}
 	}
 
-	// Credential: first matching pattern wins (redacted)
+	// Credential
 	for _, pattern := range credPatterns {
 		if matches := pattern.FindStringSubmatch(output); matches != nil {
-			desc := redactCredential(matches[0])
+			line := extractLine(output, matches[0])
+			desc := redactCredential(line)
 			findings = append(findings, Finding{
 				Type:        "credential",
 				Description: desc,
@@ -374,24 +512,26 @@ func detectFindings(output, tool string) []Finding {
 		}
 	}
 
-	// Flag: first matching pattern wins
+	// Flag
 	for _, pattern := range flagPatterns {
 		if matches := pattern.FindStringSubmatch(output); matches != nil {
+			line := extractLine(output, matches[0])
 			findings = append(findings, Finding{
 				Type:        "flag",
-				Description: matches[0],
+				Description: line,
 				Source:      tool,
 			})
 			break
 		}
 	}
 
-	// Info: first matching pattern wins
+	// Info
 	for _, pattern := range infoPatterns {
 		if matches := pattern.FindStringSubmatch(output); matches != nil {
+			line := extractLine(output, matches[0])
 			findings = append(findings, Finding{
 				Type:        "info",
-				Description: matches[0],
+				Description: line,
 				Source:      tool,
 			})
 			break

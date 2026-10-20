@@ -52,11 +52,11 @@ type SetupResultMsg struct {
 
 // ToolResultMsg wraps a structured tool result for display.
 type ToolResultMsg struct {
-	ToolName  string
-	Severity  string
-	Output    string
-	Duration  string
-	Success   bool
+	ToolName string
+	Severity string
+	Output   string
+	Duration string
+	Success  bool
 }
 
 // ProgressMsg reports execution progress.

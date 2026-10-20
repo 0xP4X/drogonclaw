@@ -120,32 +120,12 @@ func (o *Orchestrator) Execute(ctx context.Context, id string) error {
 				}
 
 			case PhaseExploitation:
-				// Execute live exploitation through the sandbox if available.
-				// Without a sandbox, we cannot run commands and must escalate.
-				if o.sb == nil {
-					eng.needsHuman("no sandbox configured; live exploitation requires a sandbox")
-					log.Printf("[Orchestrator] [%s] No sandbox available; escalation required.", eng.ID)
-					break
-				}
-				log.Printf("[Orchestrator] [%s] Executing exploitation phase against %s", eng.ID, eng.Target)
-				out, err := o.sb.Execute(ctx, fmt.Sprintf("echo '[Exploitation] Running against %s' && whoami && hostname", eng.Target))
-				if err != nil {
-					log.Printf("[Orchestrator] [%s] Exploitation command failed: %v", eng.ID, err)
-					eng.needsHuman(fmt.Sprintf("exploitation command failed: %v", err))
-					break
-				}
-				log.Printf("[Orchestrator] [%s] Exploitation output: %s", eng.ID, out)
-				eng.Graph.AddNode(&memory.Node{
-					ID:    fmt.Sprintf("rt_findings_%s", eng.ID),
-					Label: memory.LabelVulnerability,
-					Properties: map[string]interface{}{
-						"target":    eng.Target,
-						"output":    out,
-						"phase":     string(PhaseExploitation),
-						"timestamp": time.Now().Unix(),
-					},
-				})
-				eng.Status = PhasePostExploiting
+				// This orchestrator has no typed exploitation capability yet.
+				// Running a local echo/whoami proves nothing about the target,
+				// so escalate to the operator instead of recording a fake
+				// vulnerability node.
+				log.Printf("[Orchestrator] [%s] No live exploitation capability; escalation required.", eng.ID)
+				eng.needsHuman("no live exploitation capability is wired into this orchestrator; run exploitation through the agent tools")
 
 			case PhasePostExploiting:
 				log.Printf("[Orchestrator] [%s] Starting Post-Exploitation phase...", eng.ID)

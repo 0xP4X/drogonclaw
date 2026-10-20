@@ -376,89 +376,89 @@ var (
 
 var (
 	HeaderBrandStyle = lipgloss.NewStyle().
-		Foreground(ColorAccent).
-		Bold(true)
+				Foreground(ColorAccent).
+				Bold(true)
 
 	HeaderSepStyle = lipgloss.NewStyle().
-		Foreground(ColorBorder).
-		Bold(true)
+			Foreground(ColorBorder).
+			Bold(true)
 
 	HeaderInfoStyle = lipgloss.NewStyle().
-		Foreground(ColorSubtle)
+			Foreground(ColorSubtle)
 
 	HeaderDimStyle = lipgloss.NewStyle().
-		Foreground(ColorDim)
+			Foreground(ColorDim)
 
 	StatusLabelStyle = lipgloss.NewStyle().
-		Foreground(ColorDim)
+				Foreground(ColorDim)
 
 	StatusOnStyle = lipgloss.NewStyle().
-		Foreground(ColorSuccess).
-		Bold(true)
+			Foreground(ColorSuccess).
+			Bold(true)
 
 	StatusOffStyle = lipgloss.NewStyle().
-		Foreground(ColorDim)
+			Foreground(ColorDim)
 
 	StatusNodeStyle = lipgloss.NewStyle().
-		Foreground(ColorAccent).
-		Bold(true)
+			Foreground(ColorAccent).
+			Bold(true)
 
 	StatusAlertStyle = lipgloss.NewStyle().
-		Foreground(ColorDanger).
-		Bold(true)
+				Foreground(ColorDanger).
+				Bold(true)
 
 	HeaderBarStyle = lipgloss.NewStyle().
-		Foreground(ColorSubtle)
+			Foreground(ColorSubtle)
 
 	StatusBarStyle = lipgloss.NewStyle().
-		Foreground(ColorSubtle)
+			Foreground(ColorSubtle)
 )
 
 var (
 	PhaseIdleStyle = lipgloss.NewStyle().
-		Foreground(ColorDim).
-		Bold(true)
+			Foreground(ColorDim).
+			Bold(true)
 
 	PhasePlanningStyle = lipgloss.NewStyle().
-		Foreground(ColorCyan).
-		Bold(true)
+				Foreground(ColorCyan).
+				Bold(true)
 
 	PhaseReasoningStyle = lipgloss.NewStyle().
-		Foreground(ColorPurple).
-		Bold(true)
+				Foreground(ColorPurple).
+				Bold(true)
 
 	PhaseExecutingStyle = lipgloss.NewStyle().
-		Foreground(ColorWarning).
-		Bold(true)
+				Foreground(ColorWarning).
+				Bold(true)
 
 	PhaseVerifyingStyle = lipgloss.NewStyle().
-		Foreground(ColorAccent2).
-		Bold(true)
+				Foreground(ColorAccent2).
+				Bold(true)
 
 	PhaseCompleteStyle = lipgloss.NewStyle().
-		Foreground(ColorSuccess).
-		Bold(true)
+				Foreground(ColorSuccess).
+				Bold(true)
 
 	PhaseErrorStyle = lipgloss.NewStyle().
-		Foreground(ColorDanger).
-		Bold(true)
+			Foreground(ColorDanger).
+			Bold(true)
 
 	PhaseHitLStyle = lipgloss.NewStyle().
-		Foreground(ColorWarning).
-		Bold(true)
+			Foreground(ColorWarning).
+			Bold(true)
 )
 
 var (
 	OutputPaneStyle = lipgloss.NewStyle().
-		PaddingLeft(1)
+			PaddingLeft(1)
 
 	LineNumberStyle = lipgloss.NewStyle().
-		Foreground(ColorDim).
-		Width(4).
-		Align(lipgloss.Right)
+			Foreground(ColorDim).
+			Width(4).
+			Align(lipgloss.Right)
 
 	ActivityDimStyle = lipgloss.NewStyle().
-		Foreground(ColorDim)
+				Foreground(ColorDim)
 
 	MainPaneStyle = lipgloss.NewStyle()
 
@@ -467,268 +467,268 @@ var (
 
 var (
 	AgentTextStyle = lipgloss.NewStyle().
-		Foreground(ColorWhite)
+			Foreground(ColorWhite)
 
 	AgentHeaderStyle = lipgloss.NewStyle().
-		Foreground(ColorAccent).
-		Bold(true)
+				Foreground(ColorAccent).
+				Bold(true)
 
 	AgentSubheaderStyle = lipgloss.NewStyle().
-		Foreground(ColorAccent2).
-		Bold(true)
+				Foreground(ColorAccent2).
+				Bold(true)
 
 	AgentListStyle = lipgloss.NewStyle().
-		Foreground(ColorSubtle).
-		MarginLeft(2)
+			Foreground(ColorSubtle).
+			MarginLeft(2)
 
 	AgentQuoteStyle = lipgloss.NewStyle().
-		Foreground(ColorDim).
-		Italic(true).
-		BorderLeft(true).
-		BorderForeground(ColorBorder).
-		PaddingLeft(2).
-		MarginLeft(1)
+			Foreground(ColorDim).
+			Italic(true).
+			BorderLeft(true).
+			BorderForeground(ColorBorder).
+			PaddingLeft(2).
+			MarginLeft(1)
 
 	CodeBlockStyle = lipgloss.NewStyle().
-		Foreground(ColorBright).
-		Background(ColorBgAccent).
-		Padding(0, 1)
+			Foreground(ColorBright).
+			Background(ColorBgAccent).
+			Padding(0, 1)
 
 	InlineCodeStyle = lipgloss.NewStyle().
-		Foreground(ColorOrange).
-		Background(ColorBgAccent).
-		Padding(0, 1)
+			Foreground(ColorOrange).
+			Background(ColorBgAccent).
+			Padding(0, 1)
 
 	KeywordStyle = lipgloss.NewStyle().
-		Foreground(ColorPurple).
-		Bold(true)
+			Foreground(ColorPurple).
+			Bold(true)
 
 	StringStyle = lipgloss.NewStyle().
-		Foreground(ColorAccent2)
+			Foreground(ColorAccent2)
 
 	CommentStyle = lipgloss.NewStyle().
-		Foreground(ColorDim).
-		Italic(true)
+			Foreground(ColorDim).
+			Italic(true)
 
 	AgentResponseStyle = lipgloss.NewStyle().
-		Foreground(ColorWhite).
-		PaddingLeft(1)
+				Foreground(ColorWhite).
+				PaddingLeft(1)
 
 	AgentDividerStyle = lipgloss.NewStyle().
-		Foreground(ColorBorder)
+				Foreground(ColorBorder)
 )
 
 var (
 	ToolStartStyle = lipgloss.NewStyle().
-		Foreground(ColorCyan).
-		Bold(true).
-		MarginTop(1)
+			Foreground(ColorCyan).
+			Bold(true).
+			MarginTop(1)
 
 	ToolBorderStyle = lipgloss.NewStyle().
-		Foreground(ColorBorder)
+			Foreground(ColorBorder)
 
 	ToolErrorStyle = lipgloss.NewStyle().
-		Foreground(ColorDanger).
-		Bold(true).
-		MarginTop(1)
+			Foreground(ColorDanger).
+			Bold(true).
+			MarginTop(1)
 
 	ToolDoneStyle = lipgloss.NewStyle().
-		Foreground(ColorSuccess).
-		Bold(true).
-		MarginTop(1)
+			Foreground(ColorSuccess).
+			Bold(true).
+			MarginTop(1)
 
 	SubagentBadgeStyle = lipgloss.NewStyle().
-		Foreground(lipgloss.Color("#0d1117")).
-		Background(lipgloss.Color("#79c0ff")).
-		Bold(true).
-		Padding(0, 1)
+				Foreground(lipgloss.Color("#0d1117")).
+				Background(lipgloss.Color("#79c0ff")).
+				Bold(true).
+				Padding(0, 1)
 
 	SubagentTextStyle = lipgloss.NewStyle().
-		Foreground(lipgloss.Color("#79c0ff")).
-		Bold(true)
+				Foreground(lipgloss.Color("#79c0ff")).
+				Bold(true)
 
 	ToolArgsStyle = lipgloss.NewStyle().
-		Foreground(ColorSubtle).
-		Italic(true).
-		MarginLeft(2)
+			Foreground(ColorSubtle).
+			Italic(true).
+			MarginLeft(2)
 
 	ToolOutputStyle = lipgloss.NewStyle().
-		Foreground(ColorOutputInfo).
-		MarginLeft(2)
+			Foreground(ColorOutputInfo).
+			MarginLeft(2)
 
 	ToolOutputSuccessStyle = lipgloss.NewStyle().
-		Foreground(ColorOutputSuccess).
-		MarginLeft(2)
+				Foreground(ColorOutputSuccess).
+				MarginLeft(2)
 
 	ToolOutputErrorStyle = lipgloss.NewStyle().
-		Foreground(ColorOutputError).
-		MarginLeft(2)
+				Foreground(ColorOutputError).
+				MarginLeft(2)
 )
 
 var (
 	PromptBorderStyle = lipgloss.NewStyle().
-		Foreground(ColorAccent).
-		Bold(true)
+				Foreground(ColorAccent).
+				Bold(true)
 
 	PromptAliasStyle = lipgloss.NewStyle().
-		Foreground(ColorAccent).
-		Bold(true)
+				Foreground(ColorAccent).
+				Bold(true)
 
 	PromptAtStyle = lipgloss.NewStyle().
-		Foreground(ColorDim)
+			Foreground(ColorDim)
 
 	PromptAgentStyle = lipgloss.NewStyle().
-		Foreground(ColorAccent2)
+				Foreground(ColorAccent2)
 
 	PromptSessionStyle = lipgloss.NewStyle().
-		Foreground(ColorDim).
-		Italic(true)
+				Foreground(ColorDim).
+				Italic(true)
 
 	PromptUserStyle = lipgloss.NewStyle().
-		Foreground(ColorBright).
-		Bold(true)
+			Foreground(ColorBright).
+			Bold(true)
 
 	PromptGlyphStyle = lipgloss.NewStyle().
-		Foreground(ColorAccent).
-		Bold(true).
-		MarginRight(1)
+				Foreground(ColorAccent).
+				Bold(true).
+				MarginRight(1)
 
 	InputPaneStyle = lipgloss.NewStyle().
-		Padding(0, 1)
+			Padding(0, 1)
 )
 
 var (
 	HintBorderStyle = lipgloss.NewStyle().
-		Foreground(ColorDim)
+			Foreground(ColorDim)
 
 	HintCmdStyle = lipgloss.NewStyle().
-		Foreground(ColorAccent).
-		Bold(true)
+			Foreground(ColorAccent).
+			Bold(true)
 
 	HintDescStyle = lipgloss.NewStyle().
-		Foreground(ColorMuted)
+			Foreground(ColorMuted)
 
 	HintSelectedStyle = lipgloss.NewStyle().
-		Foreground(ColorBright).
-		Bold(true)
+				Foreground(ColorBright).
+				Bold(true)
 )
 
 var (
 	ErrorStyle = lipgloss.NewStyle().
-		Foreground(ColorDanger).
-		Bold(true)
+			Foreground(ColorDanger).
+			Bold(true)
 
 	WarningStyle = lipgloss.NewStyle().
-		Foreground(ColorWarning)
+			Foreground(ColorWarning)
 
 	InfoStyle = lipgloss.NewStyle().
-		Foreground(ColorCyan)
+			Foreground(ColorCyan)
 
 	SpinnerStyle = lipgloss.NewStyle().
-		Foreground(ColorAccent)
+			Foreground(ColorAccent)
 
 	QueueStyle = lipgloss.NewStyle().
-		Foreground(ColorPurple).
-		Bold(true)
+			Foreground(ColorPurple).
+			Bold(true)
 
 	QueueItemStyle = lipgloss.NewStyle().
-		Foreground(ColorSubtle)
+			Foreground(ColorSubtle)
 
 	StatusLineStyle = lipgloss.NewStyle().
-		Foreground(ColorSubtle).
-		Italic(true)
+			Foreground(ColorSubtle).
+			Italic(true)
 
 	SignalLineStyle = lipgloss.NewStyle().
-		Foreground(ColorAccent).
-		Bold(true)
+			Foreground(ColorAccent).
+			Bold(true)
 
 	DividerStyle = lipgloss.NewStyle().
-		Foreground(ColorGhost)
+			Foreground(ColorGhost)
 
 	SessionStyle = lipgloss.NewStyle().
-		Foreground(ColorDim)
+			Foreground(ColorDim)
 )
 
 var (
 	EvidenceStyle = lipgloss.NewStyle().
-		Foreground(ColorCyan).
-		Italic(true)
+			Foreground(ColorCyan).
+			Italic(true)
 
 	FactStyle = lipgloss.NewStyle().
-		Foreground(ColorWhite)
+			Foreground(ColorWhite)
 
 	FactKeyStyle = lipgloss.NewStyle().
-		Foreground(ColorAccent).
-		Bold(true)
+			Foreground(ColorAccent).
+			Bold(true)
 
 	FactValStyle = lipgloss.NewStyle().
-		Foreground(ColorWhite)
+			Foreground(ColorWhite)
 
 	TruncatedStyle = lipgloss.NewStyle().
-		Foreground(ColorDim).
-		Italic(true)
+			Foreground(ColorDim).
+			Italic(true)
 )
 
 var (
 	TreeBranchStyle = lipgloss.NewStyle().
-		Foreground(ColorGhost)
+			Foreground(ColorGhost)
 
 	TreeItemStyle = lipgloss.NewStyle().
-		Foreground(ColorWhite)
+			Foreground(ColorWhite)
 
 	TreeItemSelectedStyle = lipgloss.NewStyle().
-		Foreground(ColorAccent).
-		Bold(true)
+				Foreground(ColorAccent).
+				Bold(true)
 
 	TreeIndentStyle = lipgloss.NewStyle().
-		Foreground(ColorGhost)
+			Foreground(ColorGhost)
 )
 
 var (
 	WelcomeTitleStyle = lipgloss.NewStyle().
-		Foreground(ColorAccent).
-		Bold(true)
+				Foreground(ColorAccent).
+				Bold(true)
 
 	WelcomeSubtitleStyle = lipgloss.NewStyle().
-		Foreground(ColorMuted)
+				Foreground(ColorMuted)
 
 	WelcomeHintStyle = lipgloss.NewStyle().
-		Foreground(ColorDim).
-		Italic(true)
+				Foreground(ColorDim).
+				Italic(true)
 
 	WelcomeBorderStyle = lipgloss.NewStyle().
-		Border(lipgloss.RoundedBorder()).
-		BorderForeground(ColorBorder).
-		Padding(0, 1).
-		Background(ColorBgPanel)
+				Border(lipgloss.RoundedBorder()).
+				BorderForeground(ColorBorder).
+				Padding(0, 1).
+				Background(ColorBgPanel)
 
 	WelcomeQuickStartStyle = lipgloss.NewStyle().
-		Foreground(ColorAccent2).
-		Bold(true)
+				Foreground(ColorAccent2).
+				Bold(true)
 )
 
 var (
 	SidebarTitleStyle = lipgloss.NewStyle().
-		Foreground(ColorSubtle).
-		Bold(true)
+				Foreground(ColorSubtle).
+				Bold(true)
 
 	SidebarLabelStyle = lipgloss.NewStyle().
-		Foreground(ColorDim)
+				Foreground(ColorDim)
 
 	SidebarValueStyle = lipgloss.NewStyle().
-		Foreground(ColorWhite)
+				Foreground(ColorWhite)
 
 	SidebarRuleStyle = lipgloss.NewStyle().
-		Foreground(ColorGhost)
+				Foreground(ColorGhost)
 )
 
 var (
 	SectionHeaderStyle = lipgloss.NewStyle().
-		Foreground(ColorSubtle).
-		Bold(true)
+				Foreground(ColorSubtle).
+				Bold(true)
 
 	SectionRuleStyle = lipgloss.NewStyle().
-		Foreground(ColorGhost)
+				Foreground(ColorGhost)
 )
 
 func PhaseStyle(phase string) lipgloss.Style {

@@ -68,13 +68,13 @@ func TestCalculateLayout(t *testing.T) {
 
 func TestCalculateLayoutWithSidebar(t *testing.T) {
 	tests := []struct {
-		name            string
-		width           int
-		height          int
-		showSidebar     bool
-		wantHasSidebar  bool
-		wantSidebarW    int
-		minMainWidth    int
+		name           string
+		width          int
+		height         int
+		showSidebar    bool
+		wantHasSidebar bool
+		wantSidebarW   int
+		minMainWidth   int
 	}{
 		{
 			name:           "Wide with sidebar",
@@ -143,11 +143,11 @@ func TestCalculateLayoutWithSidebar(t *testing.T) {
 
 func TestClamp(t *testing.T) {
 	tests := []struct {
-		name     string
-		value    int
-		min      int
-		max      int
-		want     int
+		name  string
+		value int
+		min   int
+		max   int
+		want  int
 	}{
 		{
 			name:  "Within range",

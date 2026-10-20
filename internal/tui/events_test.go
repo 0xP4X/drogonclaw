@@ -8,11 +8,11 @@ import (
 
 func TestDetectFindings(t *testing.T) {
 	tests := []struct {
-		name       string
-		output     string
-		tool       string
-		wantType   string
-		wantCount  int
+		name      string
+		output    string
+		tool      string
+		wantType  string
+		wantCount int
 	}{
 		{
 			name:      "SQL injection vulnerability",

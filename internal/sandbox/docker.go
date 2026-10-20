@@ -40,11 +40,13 @@ type Docker struct {
 	nativeMode  bool
 }
 
-// New creates a Docker sandbox client.
+// New creates a Docker sandbox client. It never silently downgrades to native
+// host execution: if the Docker client cannot be constructed, Initialize with
+// native=false returns a hard error instead of running commands on the host.
 func New() (*Docker, error) {
 	cli, err := client.NewClientWithOpts(client.FromEnv, client.WithAPIVersionNegotiation())
 	if err != nil {
-		return &Docker{currentCwd: defaultWorkDir, nativeMode: true}, nil
+		return &Docker{currentCwd: defaultWorkDir}, fmt.Errorf("docker client unavailable: %w", err)
 	}
 	return &Docker{cli: cli, currentCwd: defaultWorkDir}, nil
 }
@@ -153,8 +155,10 @@ func (d *Docker) Initialize(ctx context.Context, native bool) error {
 }
 
 // Execute runs a shell command in the sandbox and returns combined output.
+// Destructive commands suspend execution for human approval unless the caller
+// re-enters with an approval token (see core.WithApproval).
 func (d *Docker) Execute(ctx context.Context, command string) (string, error) {
-	if isDangerous(command) {
+	if isDangerous(command) && !core.ApprovalGranted(ctx) {
 		return core.GlobalHitL.RequestApproval() + fmt.Sprintf(" | Command: %s", command), nil
 	}
 	if d.nativeMode {

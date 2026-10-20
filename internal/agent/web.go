@@ -31,7 +31,7 @@ var (
 		},
 	}
 
-	sastMaxFiles = 2000
+	sastMaxFiles       = 2000
 	sastMaxBytes int64 = 1 << 20 // 1 MiB
 
 	sastExts = map[string]bool{
@@ -127,6 +127,14 @@ func (r *ToolRegistry) registerWebTools() {
 		if path == "" {
 			return "[Error] path is required (local code directory or file)"
 		}
+		abs, err := filepath.Abs(path)
+		if err != nil {
+			return fmt.Sprintf("[SAST Error] invalid path: %v", err)
+		}
+		if isSystemPath(abs) {
+			return "[SAST Error] refusing to scan system paths — point path at a source repository you are authorized to review"
+		}
+		path = abs
 		var findings []string
 		count := 0
 		_ = filepath.WalkDir(path, func(p string, d os.DirEntry, e error) error {
@@ -137,6 +145,10 @@ func (r *ToolRegistry) registerWebTools() {
 				return ctx.Err()
 			}
 			if d.IsDir() {
+				switch d.Name() {
+				case ".git", "node_modules", "vendor", ".venv", "venv", "dist", "build", "target":
+					return filepath.SkipDir
+				}
 				return nil
 			}
 			if count >= sastMaxFiles {
@@ -158,9 +170,6 @@ func (r *ToolRegistry) registerWebTools() {
 				for _, rule := range sastRules {
 					if rule.re.MatchString(line) {
 						findings = append(findings, fmt.Sprintf("%s:%d: [%s] %s", p, i+1, rule.name, truncateToolEvidence(line, 120)))
-						if r.lootDb != nil {
-							_ = r.lootDb.InsertVulnerability(p, "", "SAST: "+rule.name, rule.severity)
-						}
 						break
 					}
 				}
@@ -294,6 +303,21 @@ func (r *ToolRegistry) registerWebTools() {
 }
 
 // --- helpers ---
+
+// isSystemPath refuses to walk OS/system trees from the agent process. Pattern
+// scanning is a source-review aid, not a host filesystem scanner.
+func isSystemPath(abs string) bool {
+	clean := filepath.Clean(abs)
+	if clean == "/" {
+		return true
+	}
+	for _, root := range []string{"/proc", "/sys", "/dev", "/etc", "/usr", "/bin", "/sbin", "/lib", "/lib64", "/boot", "/var", "/root", "/run", "/opt"} {
+		if clean == root || strings.HasPrefix(clean, root+"/") {
+			return true
+		}
+	}
+	return false
+}
 
 func getURL(ctx context.Context, u string) (string, error) {
 	req, err := http.NewRequestWithContext(ctx, "GET", u, nil)

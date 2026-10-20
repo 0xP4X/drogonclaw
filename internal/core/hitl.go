@@ -129,3 +129,27 @@ func (h *HitLManager) ConsumeApproved() bool {
 	}
 	return false
 }
+
+type approvalCtxKey struct{}
+
+// WithApproval marks ctx as carrying an operator approval so a re-executed
+// action is not suspended a second time.
+func WithApproval(ctx context.Context) context.Context {
+	return context.WithValue(ctx, approvalCtxKey{}, true)
+}
+
+// ApprovalGranted reports whether ctx carries an operator approval.
+func ApprovalGranted(ctx context.Context) bool {
+	v, _ := ctx.Value(approvalCtxKey{}).(bool)
+	return v
+}
+
+// ApprovalAnswerApproved reports whether an operator's free-form answer to a
+// danger prompt constitutes approval.
+func ApprovalAnswerApproved(ans string) bool {
+	switch strings.ToLower(strings.TrimSpace(ans)) {
+	case "y", "yes", "approve", "approved", "run", "ok", "go", "accept", "confirmed":
+		return true
+	}
+	return false
+}
