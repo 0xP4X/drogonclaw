@@ -568,6 +568,84 @@ func (o *Orchestrator) Resume(ctx context.Context, events chan<- Event) error {
 
 // Execute runs the ReAct loop for a user message, emitting events to the channel.
 // The caller must close or drain the channel.
+func planToolMatches(action, toolName string) bool {
+	action = strings.ToLower(action)
+	toolName = strings.ToLower(toolName)
+	if toolName == "" {
+		return false
+	}
+	if strings.Contains(action, toolName) {
+		return true
+	}
+	token := strings.TrimPrefix(toolName, "run_")
+	if token != toolName && strings.Contains(action, token) {
+		return true
+	}
+	spaced := strings.ReplaceAll(token, "_", " ")
+	return spaced != token && strings.Contains(action, spaced)
+}
+
+func planStepForTool(plan *core.MissionPlan, toolName string) *core.MissionStep {
+	if plan == nil || toolName == "" {
+		return nil
+	}
+	var fallback *core.MissionStep
+	for i := range plan.Steps {
+		step := &plan.Steps[i]
+		switch step.Status {
+		case core.StepCompleted, core.StepSkipped, core.StepFailed:
+			continue
+		}
+		if !planToolMatches(step.Action, toolName) {
+			continue
+		}
+		if step.Status == core.StepRunning {
+			return step
+		}
+		if fallback == nil {
+			fallback = step
+		}
+	}
+	return fallback
+}
+
+func nextPlanStep(plan *core.MissionPlan) *core.MissionStep {
+	if plan == nil {
+		return nil
+	}
+	for i := range plan.Steps {
+		if plan.Steps[i].Status == core.StepRunning {
+			return &plan.Steps[i]
+		}
+	}
+	return plan.NextPending()
+}
+
+func terminalPlanSteps(plan *core.MissionPlan) int {
+	if plan == nil {
+		return 0
+	}
+	n := 0
+	for i := range plan.Steps {
+		switch plan.Steps[i].Status {
+		case core.StepCompleted, core.StepSkipped, core.StepFailed:
+			n++
+		}
+	}
+	return n
+}
+
+func refreshPlanLines(j *memory.ActionJournal, plan *core.MissionPlan) {
+	if j == nil || plan == nil {
+		return
+	}
+	lines := make([]string, 0, len(plan.Steps))
+	for i, step := range plan.Steps {
+		lines = append(lines, fmt.Sprintf("%d. [%s] %s (Target: %s)", i+1, step.Status, step.Action, step.TargetAssetID))
+	}
+	j.SetPlan(lines)
+}
+
 func (o *Orchestrator) Execute(ctx context.Context, userMsg string, events chan<- Event) error {
 	defer close(events)
 	defer o.bindEventSink(events)()
@@ -684,6 +762,9 @@ func (o *Orchestrator) Execute(ctx context.Context, userMsg string, events chan<
 	runFindings := 0
 	nonFindingStreak := 0
 	finalizeNudged := false
+	planSteerNudged := false
+	planFinalNudged := false
+	planAnnounced := false
 	blockedStreak := 0
 	blockedNudged := false
 	toolsExecutedThisRun := 0
@@ -807,6 +888,15 @@ func (o *Orchestrator) Execute(ctx context.Context, userMsg string, events chan<
 				continue
 			}
 
+			if plan != nil && plan.IsValidMission && len(plan.Steps) > 0 && !planFinalNudged && toolsExecutedThisRun > 0 && plan.AllCompleted() {
+				nudge := fmt.Sprintf("[SYSTEM] All %d mission-plan steps reached a terminal state. Compose the final report for the operator NOW from verified evidence — no further tool calls.", len(plan.Steps))
+				messages = append(messages, openai.UserMessage(nudge))
+				o.history = append(o.history, openai.UserMessage(nudge))
+				o.retainHistory()
+				planFinalNudged = true
+				continue
+			}
+
 			// opencode-style reminder: never stop while the task list still has
 			// open items — finish them or explicitly close them out first.
 			if !todoNudged && todoUsedThisRun && o.tools != nil && o.tools.Todos() != nil {
@@ -910,6 +1000,13 @@ func (o *Orchestrator) Execute(ctx context.Context, userMsg string, events chan<
 				}
 			}
 
+			if plan != nil && plan.IsValidMission {
+				if step := planStepForTool(plan, tc.Function.Name); step != nil && step.Status == core.StepPending {
+					step.Status = core.StepRunning
+					refreshPlanLines(o.actions, plan)
+				}
+			}
+
 			events <- Event{Type: EvToolStart, Tool: tc.Function.Name, Args: prettyArgs}
 			if o.actions != nil {
 				o.actions.ToolStarted(tc.Function.Name, prettyArgs)
@@ -979,6 +1076,21 @@ func (o *Orchestrator) Execute(ctx context.Context, userMsg string, events chan<
 			} else {
 				nonFindingStreak++
 			}
+			if plan != nil && plan.IsValidMission {
+				if step := planStepForTool(plan, tc.Function.Name); step != nil {
+					switch {
+					case verified:
+						step.Status = core.StepCompleted
+					case strings.HasPrefix(result, "[Blocked]"), strings.HasPrefix(result, "[Skipped]"), strings.HasPrefix(result, "[HitL_SUSPENDED]") && len(result) > 0 && strings.Contains(result, "declined"):
+						step.Status = core.StepSkipped
+					}
+					refreshPlanLines(o.actions, plan)
+				}
+				if !planAnnounced && len(plan.Steps) > 0 && plan.AllCompleted() {
+					planAnnounced = true
+					events <- Event{Type: EvStatus, Content: fmt.Sprintf("Mission plan complete: %d/%d steps done.", plan.CompletedCount(), len(plan.Steps))}
+				}
+			}
 
 			events <- Event{Type: EvToolDone, Tool: tc.Function.Name, Result: displayResult}
 			sanitizedResult := sanitizeToolOutput(llmResult)
@@ -1015,6 +1127,22 @@ func (o *Orchestrator) Execute(ctx context.Context, userMsg string, events chan<
 				o.history = append(o.history, openai.UserMessage(nudge))
 				o.retainHistory()
 				finalizeNudged = true
+			}
+			if plan != nil && plan.IsValidMission && len(plan.Steps) > 0 && !planSteerNudged && nonFindingStreak >= 2 && !plan.AllCompleted() {
+				if next := nextPlanStep(plan); next != nil {
+					nudge := fmt.Sprintf("[SYSTEM] MISSION PROGRESS: %d/%d plan steps complete (%d terminal). Next planned step: %q -> target %s. Execute it now with an appropriate tool; if it is no longer relevant, mark it skipped with todo_write and move to the next step.", plan.CompletedCount(), len(plan.Steps), terminalPlanSteps(plan), next.Action, next.TargetAssetID)
+					messages = append(messages, openai.UserMessage(nudge))
+					o.history = append(o.history, openai.UserMessage(nudge))
+					o.retainHistory()
+					planSteerNudged = true
+				}
+			}
+			if plan != nil && plan.IsValidMission && len(plan.Steps) > 0 && !planFinalNudged && plan.AllCompleted() && runFindings > 0 && nonFindingStreak >= 1 {
+				nudge := fmt.Sprintf("[SYSTEM] Every mission-plan step reached a terminal state (%d steps). Compose the final report for the operator NOW from the verified evidence — no further tool calls.", len(plan.Steps))
+				messages = append(messages, openai.UserMessage(nudge))
+				o.history = append(o.history, openai.UserMessage(nudge))
+				o.retainHistory()
+				planFinalNudged = true
 			}
 		}
 		o.fastPhaseNext = fastRound

@@ -168,10 +168,10 @@ func Run(ctx context.Context, cfg Config, tools *agent.ToolRegistry, graph *memo
 // returns its raw output. It is the single integration point with agent/*, so
 // the white-box pipeline reuses the same sandboxed, evidenced tooling rather
 // than re-implementing scanners.
-func call(tools *agent.ToolRegistry, name string, args map[string]any, calls *int) string {
+func call(ctx context.Context, tools *agent.ToolRegistry, name string, args map[string]any, calls *int) string {
 	*calls++
 	buf, _ := json.Marshal(args)
-	return tools.Execute(context.Background(), name, string(buf))
+	return tools.Execute(ctx, name, string(buf))
 }
 
 // severityFromText infers a severity from tool output keywords. Conservative by
@@ -218,7 +218,7 @@ func isWordChar(b byte) bool {
 }
 
 // cveRef extracts the first CVE reference from a blob of text, if any.
-var reCVE = regexp.MustCompile(`CVE-\d{4}-\d{3,7}`)
+var reCVE = regexp.MustCompile(`\bCVE-\d{4}-\d{3,}`)
 
 func cveRef(s string) string {
 	return reCVE.FindString(s)

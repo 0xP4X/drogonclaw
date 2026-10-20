@@ -1,8 +1,10 @@
 package whitebox
 
 import (
+	"context"
 	"regexp"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/0xP4X/drogonclaw-go/internal/agent"
 )
@@ -14,27 +16,25 @@ var reFileLine = regexp.MustCompile(`([\w./\-]+\.\w+):(\d+)`)
 // Phase 1 — Pre-Recon (source analysis)
 // ─────────────────────────────────────────────────────────────────────────────
 
-func preRecon(ctx interface{ Done() <-chan struct{} }, tools *agent.ToolRegistry, repo string, calls *int) []Finding {
-	// ctx is accepted as a minimal interface to avoid an unused-import lint while
-	// keeping the signature parallel to the dynamic phases.
-	_ = ctx
+func preRecon(ctx context.Context, tools *agent.ToolRegistry, repo string, calls *int) []Finding {
 	var out []Finding
 	n := 0
 	id := func() string { n++; return "WB-SRC-" + itoa(n) }
 
 	// Prefer semgrep-backed source review; the builtin falls back to a pattern
 	// scanner when semgrep is unavailable.
-	res := call(tools, "source_review", map[string]any{"target": repo}, calls)
+	res := call(ctx, tools, "source_review", map[string]any{"target": repo}, calls)
 	for _, m := range reFileLine.FindAllStringSubmatch(res, -1) {
-		sev := severityFromText(m[0])
+		window := snippet(res, m[0])
+		cls := sinkClass(res, m[0])
 		out = append(out, Finding{
 			ID:       id(),
-			Title:    "Source sink candidate: " + sinkClass(res, m[0]),
-			Class:    sinkClass(res, m[0]),
-			Severity: sev,
+			Title:    "Source sink candidate: " + cls,
+			Class:    cls,
+			Severity: severityFromText(window),
 			Target:   repo,
 			Location: m[1] + ":" + m[2],
-			Evidence: snippet(res, m[0]),
+			Evidence: window,
 			PoC:      "Review " + m[1] + ":" + m[2] + " for the flagged sink.",
 			Verified: false,
 			Source:   "sast",
@@ -45,7 +45,16 @@ func preRecon(ctx interface{ Done() <-chan struct{} }, tools *agent.ToolRegistry
 
 // sinkClass derives an OWASP-ish class label from a SAST finding line.
 func sinkClass(blob, line string) string {
-	low := strings.ToLower(line + " " + blob)
+	if cls := matchSinkClass(strings.ToLower(line)); cls != "" {
+		return cls
+	}
+	if cls := matchSinkClass(strings.ToLower(snippet(blob, line))); cls != "" {
+		return cls
+	}
+	return "injection"
+}
+
+func matchSinkClass(low string) string {
 	switch {
 	case strings.Contains(low, "sql") || strings.Contains(low, "sqli"):
 		return "injection"
@@ -58,7 +67,7 @@ func sinkClass(blob, line string) string {
 	case strings.Contains(low, "secret") || strings.Contains(low, "api_key") || strings.Contains(low, "password"):
 		return "authn"
 	default:
-		return "injection"
+		return ""
 	}
 }
 
@@ -66,15 +75,14 @@ func sinkClass(blob, line string) string {
 // Phase 2 — Recon (live attack surface)
 // ─────────────────────────────────────────────────────────────────────────────
 
-func recon(ctx interface{ Done() <-chan struct{} }, tools *agent.ToolRegistry, url string, calls *int) []Finding {
-	_ = ctx
+func recon(ctx context.Context, tools *agent.ToolRegistry, url string, calls *int) []Finding {
 	var out []Finding
 	n := 0
 	id := func() string { n++; return "WB-REC-" + itoa(n) }
 
 	// Lightweight DAST probe — discovers parameters, reflected-XSS candidates,
 	// and missing CSRF tokens. Findings are candidates requiring validation.
-	if r := call(tools, "web_probe", map[string]any{"url": url}, calls); strings.TrimSpace(r) != "" {
+	if r := call(ctx, tools, "web_probe", map[string]any{"url": url}, calls); strings.TrimSpace(r) != "" {
 		if strings.Contains(strings.ToLower(r), "reflect") || strings.Contains(strings.ToLower(r), "csrf") {
 			out = append(out, Finding{
 				ID:       id(),
@@ -92,19 +100,19 @@ func recon(ctx interface{ Done() <-chan struct{} }, tools *agent.ToolRegistry, u
 	}
 
 	// Known-vulnerability + technology scan via Nuclei.
-	if r := call(tools, "run_nuclei", map[string]any{"target": url, "severity": "critical,high,medium"}, calls); strings.TrimSpace(r) != "" {
+	if r := call(ctx, tools, "run_nuclei", map[string]any{"target": url, "severity": "critical,high,medium"}, calls); strings.TrimSpace(r) != "" {
 		out = append(out, parseNuclei(r, url, id, "recon")...)
 	}
 
 	// Phase 3: DAST/fuzzing for unknown-vulnerability discovery. Reuses the
 	// extended run_nuclei wrapper (dast=true) rather than a separate fuzzer.
-	if r := call(tools, "run_nuclei", map[string]any{"target": url, "severity": "critical,high,medium", "dast": true}, calls); strings.TrimSpace(r) != "" {
+	if r := call(ctx, tools, "run_nuclei", map[string]any{"target": url, "severity": "critical,high,medium", "dast": true}, calls); strings.TrimSpace(r) != "" {
 		out = append(out, parseNuclei(r, url, id, "dast")...)
 	}
 
 	// Content/endpoint discovery for later fuzzing.
-	_ = call(tools, "run_gobuster", map[string]any{"target": url}, calls)
-	_ = call(tools, "run_httpx", map[string]any{"target": url}, calls)
+	_ = call(ctx, tools, "run_gobuster", map[string]any{"target": url}, calls)
+	_ = call(ctx, tools, "run_httpx", map[string]any{"target": url}, calls)
 	return out
 }
 
@@ -112,13 +120,12 @@ func recon(ctx interface{ Done() <-chan struct{} }, tools *agent.ToolRegistry, u
 // Phase 3 — Vulnerability analysis (five parallel agents)
 // ─────────────────────────────────────────────────────────────────────────────
 
-func agentInjection(ctx interface{ Done() <-chan struct{} }, tools *agent.ToolRegistry, url string, calls *int) []Finding {
-	_ = ctx
+func agentInjection(ctx context.Context, tools *agent.ToolRegistry, url string, calls *int) []Finding {
 	var out []Finding
 	n := 0
 	id := func() string { n++; return "WB-INJ-" + itoa(n) }
 
-	if r := call(tools, "run_sqlmap", map[string]any{"target": url, "level": 2, "risk": 2}, calls); strings.Contains(strings.ToLower(r), "is vulnerable") {
+	if r := call(ctx, tools, "run_sqlmap", map[string]any{"target": url, "level": 2, "risk": 2}, calls); strings.Contains(strings.ToLower(r), "is vulnerable") {
 		out = append(out, Finding{
 			ID:       id(),
 			Title:    "SQL injection confirmed by sqlmap",
@@ -132,23 +139,22 @@ func agentInjection(ctx interface{ Done() <-chan struct{} }, tools *agent.ToolRe
 			Source:   "dast",
 		})
 	}
-	if r := call(tools, "run_nuclei", map[string]any{"target": url, "severity": "critical,high,medium", "tags": "sqli"}, calls); strings.TrimSpace(r) != "" {
+	if r := call(ctx, tools, "run_nuclei", map[string]any{"target": url, "severity": "critical,high,medium", "tags": "sqli"}, calls); strings.TrimSpace(r) != "" {
 		out = append(out, parseNuclei(r, url, id, "dast")...)
 	}
 	return out
 }
 
-func agentXSS(ctx interface{ Done() <-chan struct{} }, tools *agent.ToolRegistry, url string, calls *int) []Finding {
-	_ = ctx
+func agentXSS(ctx context.Context, tools *agent.ToolRegistry, url string, calls *int) []Finding {
 	var out []Finding
 	n := 0
 	id := func() string { n++; return "WB-XSS-" + itoa(n) }
 
-	if r := call(tools, "run_nuclei", map[string]any{"target": url, "severity": "critical,high,medium", "tags": "xss"}, calls); strings.TrimSpace(r) != "" {
+	if r := call(ctx, tools, "run_nuclei", map[string]any{"target": url, "severity": "critical,high,medium", "tags": "xss"}, calls); strings.TrimSpace(r) != "" {
 		out = append(out, parseNuclei(r, url, id, "dast")...)
 	}
 	// Browser-driven confirmation when a parameter is known.
-	if r := call(tools, "browser_validate", map[string]any{"url": url, "autoinstall": true}, calls); strings.Contains(r, "CONFIRMED XSS") {
+	if r := call(ctx, tools, "browser_validate", map[string]any{"url": url, "autoinstall": true}, calls); strings.Contains(r, "CONFIRMED XSS") {
 		out = append(out, Finding{
 			ID:       id(),
 			Title:    "Reflected XSS confirmed in headless browser",
@@ -165,25 +171,23 @@ func agentXSS(ctx interface{ Done() <-chan struct{} }, tools *agent.ToolRegistry
 	return out
 }
 
-func agentSSRF(ctx interface{ Done() <-chan struct{} }, tools *agent.ToolRegistry, url string, calls *int) []Finding {
-	_ = ctx
+func agentSSRF(ctx context.Context, tools *agent.ToolRegistry, url string, calls *int) []Finding {
 	var out []Finding
 	n := 0
 	id := func() string { n++; return "WB-SSRF-" + itoa(n) }
 
-	if r := call(tools, "run_nuclei", map[string]any{"target": url, "severity": "critical,high,medium", "tags": "ssrf"}, calls); strings.TrimSpace(r) != "" {
+	if r := call(ctx, tools, "run_nuclei", map[string]any{"target": url, "severity": "critical,high,medium", "tags": "ssrf"}, calls); strings.TrimSpace(r) != "" {
 		out = append(out, parseNuclei(r, url, id, "dast")...)
 	}
 	return out
 }
 
-func agentAuthN(ctx interface{ Done() <-chan struct{} }, tools *agent.ToolRegistry, url string, calls *int) []Finding {
-	_ = ctx
+func agentAuthN(ctx context.Context, tools *agent.ToolRegistry, url string, calls *int) []Finding {
 	var out []Finding
 	n := 0
 	id := func() string { n++; return "WB-AUTHN-" + itoa(n) }
 
-	if r := call(tools, "auth_bypass_scan", map[string]any{"target_url": url}, calls); strings.Contains(r, "AUTHZ_SIGNAL") {
+	if r := call(ctx, tools, "auth_bypass_scan", map[string]any{"target_url": url}, calls); strings.Contains(r, "AUTHZ_SIGNAL") {
 		out = append(out, Finding{
 			ID:       id(),
 			Title:    "Authentication weakness signal from auth_bypass_scan",
@@ -197,14 +201,13 @@ func agentAuthN(ctx interface{ Done() <-chan struct{} }, tools *agent.ToolRegist
 			Source:   "dast",
 		})
 	}
-	if r := call(tools, "run_nuclei", map[string]any{"target": url, "severity": "critical,high,medium", "tags": "jwt,auth,login"}, calls); strings.TrimSpace(r) != "" {
+	if r := call(ctx, tools, "run_nuclei", map[string]any{"target": url, "severity": "critical,high,medium", "tags": "jwt,auth,login"}, calls); strings.TrimSpace(r) != "" {
 		out = append(out, parseNuclei(r, url, id, "dast")...)
 	}
 	return out
 }
 
-func agentAuthZ(ctx interface{ Done() <-chan struct{} }, tools *agent.ToolRegistry, url string, calls *int) []Finding {
-	_ = ctx
+func agentAuthZ(ctx context.Context, tools *agent.ToolRegistry, url string, calls *int) []Finding {
 	var out []Finding
 	n := 0
 	id := func() string { n++; return "WB-AUTHZ-" + itoa(n) }
@@ -213,7 +216,7 @@ func agentAuthZ(ctx interface{ Done() <-chan struct{} }, tools *agent.ToolRegist
 	// authenticated sessions (low/high-privilege) to compare responses; the
 	// scaffold runs the unauthenticated surface and flags candidates for the
 	// operator to deepen with a logged-in session.
-	if r := call(tools, "run_nuclei", map[string]any{"target": url, "severity": "critical,high,medium", "tags": "idor,auth"}, calls); strings.TrimSpace(r) != "" {
+	if r := call(ctx, tools, "run_nuclei", map[string]any{"target": url, "severity": "critical,high,medium", "tags": "idor,auth"}, calls); strings.TrimSpace(r) != "" {
 		out = append(out, parseNuclei(r, url, id, "dast")...)
 	}
 	return out
@@ -223,8 +226,7 @@ func agentAuthZ(ctx interface{ Done() <-chan struct{} }, tools *agent.ToolRegist
 // Phase 4 — Exploitation / verification (Strix-style blind verification)
 // ─────────────────────────────────────────────────────────────────────────────
 
-func verifyFindings(ctx interface{ Done() <-chan struct{} }, tools *agent.ToolRegistry, in []Finding, calls *int) []Finding {
-	_ = ctx
+func verifyFindings(ctx context.Context, tools *agent.ToolRegistry, in []Finding, calls *int) []Finding {
 	for i := range in {
 		f := &in[i]
 		if f.Verified {
@@ -232,14 +234,14 @@ func verifyFindings(ctx interface{ Done() <-chan struct{} }, tools *agent.ToolRe
 		}
 		switch f.Class {
 		case "xss":
-			if r := call(tools, "browser_validate", map[string]any{"url": f.Target, "param": f.Location, "autoinstall": true}, calls); strings.Contains(r, "CONFIRMED XSS") {
+			if r := call(ctx, tools, "browser_validate", map[string]any{"url": f.Target, "param": f.Location, "autoinstall": true}, calls); strings.Contains(r, "CONFIRMED XSS") {
 				f.Verified = true
 				f.PoC = "browser_validate confirmed execution at " + f.Target
 				f.Evidence = snippet(r, "CONFIRMED XSS")
 			}
 		case "injection":
 			if strings.Contains(f.Target, "http") {
-				if r := call(tools, "run_sqlmap", map[string]any{"target": f.Target, "level": 2, "risk": 2}, calls); strings.Contains(strings.ToLower(r), "is vulnerable") {
+				if r := call(ctx, tools, "run_sqlmap", map[string]any{"target": f.Target, "level": 2, "risk": 2}, calls); strings.Contains(strings.ToLower(r), "is vulnerable") {
 					f.Verified = true
 					f.PoC = "sqlmap -u " + f.Target + " --batch"
 					f.Evidence = snippet(r, "is vulnerable")
@@ -299,7 +301,10 @@ func parseNuclei(out, url string, id func() string, src string) []Finding {
 		}
 		cls := classFromNuclei(line)
 		if cls == "" {
-			continue
+			if cve == "" || firstURL(line) == "" {
+				continue
+			}
+			cls = "unknown"
 		}
 		out2 = append(out2, Finding{
 			ID:       id(),
@@ -326,10 +331,10 @@ func classFromNuclei(line string) string {
 		return "xss"
 	case strings.Contains(low, "ssrf"):
 		return "ssrf"
+	case strings.Contains(low, "idor") || strings.Contains(low, "access-control") || strings.Contains(low, "authz") || strings.Contains(low, "authorization"):
+		return "authz"
 	case strings.Contains(low, "jwt") || strings.Contains(low, "auth") || strings.Contains(low, "login"):
 		return "authn"
-	case strings.Contains(low, "idor") || strings.Contains(low, "access-control") || strings.Contains(low, "authz"):
-		return "authz"
 	default:
 		return ""
 	}
@@ -344,27 +349,38 @@ func firstURL(s string) string {
 // snippet returns a short, safe excerpt of blob around needle.
 func snippet(blob, needle string) string {
 	if needle == "" {
-		if len(blob) > 400 {
-			return blob[:400]
-		}
-		return blob
+		return truncateRunes(blob, 400)
 	}
 	idx := strings.Index(blob, needle)
 	if idx < 0 {
-		if len(blob) > 400 {
-			return blob[:400]
-		}
-		return blob
+		return truncateRunes(blob, 400)
 	}
 	start := idx - 120
 	if start < 0 {
 		start = 0
 	}
+	for start > 0 && !utf8.RuneStart(blob[start]) {
+		start--
+	}
 	end := idx + 200
 	if end > len(blob) {
 		end = len(blob)
 	}
+	for end < len(blob) && !utf8.RuneStart(blob[end]) {
+		end--
+	}
 	return strings.TrimSpace(blob[start:end])
+}
+
+func truncateRunes(s string, n int) string {
+	if len(s) <= n {
+		return s
+	}
+	cut := n
+	for cut > 0 && !utf8.RuneStart(s[cut]) {
+		cut--
+	}
+	return s[:cut]
 }
 
 func itoa(n int) string {

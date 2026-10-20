@@ -13,6 +13,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 
 	"github.com/0xP4X/drogonclaw-go/internal/adapt"
 	"github.com/0xP4X/drogonclaw-go/internal/cloud"
@@ -29,6 +30,7 @@ import (
 	"github.com/0xP4X/drogonclaw-go/internal/redteam/postexploit"
 	"github.com/0xP4X/drogonclaw-go/internal/redteam/social"
 	"github.com/0xP4X/drogonclaw-go/internal/sandbox"
+	"github.com/0xP4X/drogonclaw-go/internal/scope"
 	"github.com/0xP4X/drogonclaw-go/internal/shell"
 	"github.com/0xP4X/drogonclaw-go/internal/shellutil"
 	"github.com/0xP4X/drogonclaw-go/internal/skills"
@@ -96,6 +98,7 @@ type ToolRegistry struct {
 	graph     *memory.Graph
 	provider  *Provider
 	oracle    *SuccessOracle
+	scope     *scope.Scope
 
 	// Built-in tools not in the manifest
 	builtins map[string]BuiltinFn
@@ -153,6 +156,10 @@ type toolEvidence struct {
 }
 
 func NewToolRegistry(manifest *skills.Manifest, sb *sandbox.Docker, val *EvidenceValidator, loot *memory.LootDB, cfg *config.Manager, graph *memory.Graph, provider *Provider) *ToolRegistry {
+	var sc *scope.Scope
+	if cfg != nil {
+		sc = scope.Parse(cfg.GetScope())
+	}
 	r := &ToolRegistry{
 		manifest:       manifest,
 		sandbox:        sb,
@@ -163,6 +170,7 @@ func NewToolRegistry(manifest *skills.Manifest, sb *sandbox.Docker, val *Evidenc
 		graph:          graph,
 		provider:       provider,
 		oracle:         NewSuccessOracle(""),
+		scope:          sc,
 		builtins:       make(map[string]BuiltinFn),
 		recentCommands: make(map[string]recentCmd),
 		skillLearner:   NewSkillLearner("data"),
@@ -357,6 +365,72 @@ var findingTools = map[string]bool{
 // actually discovered something. Only allowlisted tools are mined, and even
 // then prose phrases alone are not enough unless the tool is an active
 // scanner/exploiter whose stdout is the evidence.
+var (
+	reParamVuln   = regexp.MustCompile(`parameter [^\n]{0,80}? is vulnerable`)
+	reCertCount   = regexp.MustCompile(`count:\s*[1-9]`)
+	reDNSARecord  = regexp.MustCompile(`(?mi)^\s*a\s*[:=]\s*\S`)
+	reDNSMXRecord = regexp.MustCompile(`(?mi)^\s*mx\s*[:=]\s*\S`)
+	reDNSNSRecord = regexp.MustCompile(`(?mi)^\s*ns\s*[:=]\s*\S`)
+)
+
+var exploitMarkerWords = []string{"exploit success", "successfully exploited", "authentication bypass", "remote code execution"}
+
+func exploitMarkersPresent(low string) bool {
+	for _, marker := range exploitMarkerWords {
+		idx := strings.Index(low, marker)
+		if idx >= 0 && !negatedNear(low, idx) {
+			return true
+		}
+	}
+	return false
+}
+
+func negatedNear(low string, idx int) bool {
+	start := idx - 24
+	if start < 0 {
+		start = 0
+	}
+	prefix := low[start:idx]
+	for _, neg := range []string{"not ", "no ", "cannot", "can't", "unable", "without", "failed", "false positive"} {
+		if strings.Contains(prefix, neg) {
+			return true
+		}
+	}
+	return false
+}
+
+func tokenBoundedContains(haystack, token string) bool {
+	for i := 0; ; {
+		j := strings.Index(haystack[i:], token)
+		if j == -1 {
+			return false
+		}
+		start := i + j
+		end := start + len(token)
+		beforeOK := start == 0 || !isTokenByte(haystack[start-1])
+		afterOK := end == len(haystack) || !isTokenByte(haystack[end])
+		if beforeOK && afterOK {
+			return true
+		}
+		i = start + 1
+	}
+}
+
+func isTokenByte(b byte) bool {
+	return b >= 'a' && b <= 'z' || b >= 'A' && b <= 'Z' || b >= '0' && b <= '9' || b == '_' || b == '-'
+}
+
+func cutRunesAt(s string, n int) string {
+	if len(s) <= n {
+		return s
+	}
+	cut := n
+	for cut > 0 && !utf8.RuneStart(s[cut]) {
+		cut--
+	}
+	return s[:cut]
+}
+
 func extractFindings(name, out string) []string {
 	var f []string
 	if m := reFlag.FindString(out); m != "" {
@@ -376,18 +450,17 @@ func extractFindings(name, out string) []string {
 	}
 	low := strings.ToLower(out)
 	switch {
-	case strings.Contains(low, "is vulnerable"), regexp.MustCompile(`parameter .* is vulnerable`).MatchString(out):
+	case strings.Contains(low, "is vulnerable") || reParamVuln.MatchString(low):
 		f = append(f, "vuln:confirmed")
 	case reOpenPort.MatchString(out):
 		f = append(f, "port:open")
-	case strings.Contains(low, "exploit success"), strings.Contains(low, "successfully exploited"),
-		strings.Contains(low, "authentication bypass"), strings.Contains(low, "remote code execution"):
+	case exploitMarkersPresent(low):
 		f = append(f, "exploit:confirmed")
 	case reSubdomain.MatchString(low):
 		f = append(f, "recon:subdomain")
-	case strings.Contains(low, "certificate transparency") && regexp.MustCompile(`count:\s*[1-9]`).MatchString(low):
+	case strings.Contains(low, "certificate transparency") && reCertCount.MatchString(low):
 		f = append(f, "recon:cert")
-	case strings.Contains(low, "a:") && strings.Contains(low, "mx:") && strings.Contains(low, "ns:"):
+	case reDNSARecord.MatchString(out) && reDNSMXRecord.MatchString(out) && reDNSNSRecord.MatchString(out):
 		f = append(f, "recon:dns")
 	}
 	return f
@@ -411,7 +484,7 @@ func truncateFindings(in []string) []string {
 	}
 	for i, s := range out {
 		if len(s) > 80 {
-			out[i] = s[:77] + "..."
+			out[i] = cutRunesAt(s, 77) + "..."
 		}
 	}
 	return out
@@ -528,9 +601,9 @@ func (r *ToolRegistry) RecordVerifiedFinding() {
 	severity := "medium"
 	low := strings.ToLower(tr.Stdout)
 	switch {
-	case strings.Contains(low, "critical"):
+	case tokenBoundedContains(low, "critical"):
 		severity = "critical"
-	case strings.Contains(low, "high"):
+	case tokenBoundedContains(low, "high"):
 		severity = "high"
 	}
 	_ = r.lootDb.InsertVulnerability(r.lastTargetValue(), cve, desc, severity)
@@ -1197,6 +1270,16 @@ func (r *ToolRegistry) Execute(ctx context.Context, name string, argsJSON string
 }
 
 func (r *ToolRegistry) gateToolExecution(name string, args map[string]any) string {
+	if r.scope != nil && r.scope.Configured() {
+		if outs := r.scope.Check(args); len(outs) > 0 {
+			return scopeBlockMessage(outs, r.scope)
+		}
+		if cmd, _ := args["command"].(string); cmd != "" {
+			if outs := r.scope.CheckCommand(cmd); len(outs) > 0 {
+				return scopeBlockMessage(outs, r.scope)
+			}
+		}
+	}
 	if name == "shell_execute" {
 		cmd, _ := args["command"].(string)
 		lower := strings.ToLower(cmd)
@@ -1228,6 +1311,10 @@ func (r *ToolRegistry) gateToolExecution(name string, args map[string]any) strin
 	}
 
 	return snapshot.blockMessage(name, policy)
+}
+
+func scopeBlockMessage(targets []string, sc *scope.Scope) string {
+	return fmt.Sprintf("[Blocked] Scope policy: %s not authorized. Authorized scope: %s. If this is your own callback/OAST infrastructure, add it to SCOPE in ~/.drogonclaw/config.json.", strings.Join(targets, ", "), sc.Summary())
 }
 
 type toolPolicy string
