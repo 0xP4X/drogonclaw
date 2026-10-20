@@ -2,7 +2,7 @@
 
 ## 🌐 Supported Providers
 
-DrogonClaw supports 6 AI providers with easy switching between them.
+DrogonClaw supports 5 AI providers with easy switching between them.
 
 | Provider | Best For | Cost | Speed | Setup Difficulty |
 |----------|----------|------|-------|------------------|
@@ -11,7 +11,6 @@ DrogonClaw supports 6 AI providers with easy switching between them.
 | **NVIDIA NIM** | High-performance inference | Low-Medium | Very Fast | ⭐⭐ Moderate |
 | **Google Gemini** | Gemini 2.5, Flash | Low-Medium | Fast | ⭐ Easy |
 | **Ollama** | Local/offline models | Free | Fast | ⭐⭐⭐ Advanced |
-| **9Router.ai** | Intelligent routing | Varies | Fast | ⭐ Easy |
 
 ---
 
@@ -249,35 +248,6 @@ export OLLAMA_BASE_URL=http://localhost:11434
 
 ---
 
-### 6. 9Router.ai (Intelligent Routing)
-
-**Best for:** Automatic cost optimization across providers
-
-**Setup:**
-```json
-{
-  "AI_PROVIDER": "9router",
-  "NINEROUTER_API_KEY": "sk-9r-...",
-  "ROUTER_MODE": "auto"
-}
-```
-
-**How it works:**
-- Analyzes each request
-- Routes to optimal model automatically
-- Falls back to local rules if unavailable
-- Tracks cost savings
-
-**Get API Key:**
-1. Visit https://9router.ai
-2. Sign up for account
-3. Generate API key
-4. Copy key starting with `sk-9r-`
-
-See [ROUTING.md](ROUTING.md) for complete routing guide.
-
----
-
 ## 🔄 Switching Providers
 
 ### Runtime Switching
@@ -348,7 +318,6 @@ chmod +x switch-provider.sh
 | **NVIDIA** | $0.35-0.50 | $2.00-3.00 | $5.00+ |
 | **Gemini** | $0.075 (flash) | - | $1.25-5.00 |
 | **Ollama** | Free | Free | Free |
-| **9Router** | Varies (optimized) | - | - |
 
 ### Example Session Costs
 
@@ -361,7 +330,6 @@ chmod +x switch-provider.sh
 | NVIDIA | Llama 3.1 70B | $0.035 |
 | Gemini | Gemini 2.5 Flash | $0.0075 |
 | Ollama | Llama 3.1 8B | $0.00 |
-| 9Router | Auto-routed | $0.006 (80% savings) |
 
 ---
 
@@ -526,14 +494,14 @@ Keep Ollama configured for:
 
 ## 📊 Provider Comparison Matrix
 
-| Feature | OpenRouter | OpenAI | NVIDIA | Gemini | Ollama | 9Router |
-|---------|-----------|--------|--------|--------|--------|---------|
-| **Setup** | ⭐ Easy | ⭐ Easy | ⭐⭐ Moderate | ⭐ Easy | ⭐⭐⭐ Hard | ⭐ Easy |
-| **Cost** | $-$$$ | $$-$$$ | $-$$$ | $-$$ | Free | $ (optimized) |
-| **Speed** | Fast | Fast | Very Fast | Fast | Depends | Fast |
-| **Models** | 100+ | 3 | 10+ | 3 | 50+ | All |
-| **Offline** | ❌ | ❌ | ❌ | ❌ | ✅ | ❌ |
-| **Privacy** | Medium | Medium | Medium | Medium | High | Medium |
+| Feature | OpenRouter | OpenAI | NVIDIA | Gemini | Ollama |
+|---------|-----------|--------|--------|--------|--------|
+| **Setup** | ⭐ Easy | ⭐ Easy | ⭐⭐ Moderate | ⭐ Easy | ⭐⭐⭐ Hard |
+| **Cost** | $-$$$ | $$-$$$ | $-$$$ | $-$$ | Free |
+| **Speed** | Fast | Fast | Very Fast | Fast | Depends |
+| **Models** | 100+ | 3 | 10+ | 3 | 50+ |
+| **Offline** | ❌ | ❌ | ❌ | ❌ | ✅ |
+| **Privacy** | Medium | Medium | Medium | Medium | High |
 | **Latency** | 200-500ms | 150-400ms | 100-300ms | 200-450ms | 50-2000ms | 200-500ms |
 
 ---
@@ -587,7 +555,6 @@ export OPENROUTER_API_KEY=$TEST_KEY
 - [NVIDIA NIM Documentation](https://docs.nvidia.com/nim)
 - [Google AI Studio](https://makersuite.google.com)
 - [Ollama Documentation](https://github.com/ollama/ollama/tree/main/docs)
-- [9Router.ai Docs](https://docs.9router.ai)
 
 ---
 
@@ -595,7 +562,7 @@ export OPENROUTER_API_KEY=$TEST_KEY
 
 1. **Test providers:** Use `/health` after setup
 2. **Compare costs:** Track with `/cost`
-3. **Enable routing:** Use `/router auto` for optimization
+3. **Switch models:** Use `/models` to change models at runtime
 4. **Keep backup:** Configure multiple providers
 5. **Monitor usage:** Check provider dashboards
 6. **Rotate keys:** Update keys every 90 days

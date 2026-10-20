@@ -58,7 +58,7 @@ DrogonClaw is an autonomous AI agent that plans, executes, and adapts penetratio
 - **Human-in-the-Loop (HitL)** — Dangerous actions halt for operator approval with tiered risk levels.
 - **Autonomous Code Gates** — Script execution, ghost tools, and reverse shells always require approval.
 - **Prompt Injection Defense** — External tool outputs sanitized before LLM context injection.
-- **Dynamic Skill Denylist** — 21 patterns blocked (reverse shells, `curl|sh`, `chmod 777`, etc.).
+- **Dynamic Skill Denylist** — dangerous command patterns blocked (reverse shells, `curl|sh`, `chmod 777`, etc.).
 - **Memory Failure Loops** — Failed command syntax tracked globally; agent cannot repeat the same mistake.
 
 ### Interfaces
@@ -126,7 +126,6 @@ Configuration stored in `~/.drogonclaw/config.json` (owner read/write only).
 | OpenAI | `openai` | Direct API (`gpt-4o`, `gpt-4o-mini`) |
 | Google Gemini | `gemini` | Enterprise reasoning (`gemini-2.5-pro`, `gemini-2.5-flash`) |
 | Ollama | `ollama` | Offline runtime; set `OLLAMA_BASE_URL` |
-| 9Router.ai | `9router` | Intelligent routing with cost optimization ([docs/ROUTING.md](docs/ROUTING.md)) |
 
 ---
 
@@ -223,7 +222,6 @@ All commands are listed the same way `/help` renders them — one registry, zero
 | --- | --- |
 | `/config [set KEY VALUE]` | View or modify settings |
 | `/set <KEY> <VALUE>` | Quickly set a config value (alias: `/config set`) |
-| `/router [auto\|local\|9router\|off\|status]` | Configure intelligent routing |
 | `/providers` | Provider health & routing status dashboard |
 | `/theme [name]` | Switch color theme (dark/light/dracula/nord/gruvbox) |
 | `/auto [on\|off]` | Toggle autopilot — auto-accept long-running tools (`Ctrl+A`) |
@@ -235,7 +233,7 @@ All commands are listed the same way `/help` renders them — one registry, zero
 | --- | --- |
 | `/help` | Command reference |
 | `/status` | Session metrics: runtime, tools run, findings, phase |
-| `/cost` | Token usage breakdown with routing savings |
+| `/cost` | Token usage breakdown |
 | `/health` | Environment diagnostics: Docker, dependencies, sandbox |
 | `/timeline` | Execution log: when each tool ran, duration, results |
 | `/findings` | Detection summary: vulns, creds, flags, info |
@@ -277,7 +275,6 @@ make clean           # Clean build artifacts
 cmd/drogonclaw/          CLI entrypoint
 internal/
   agent/                 ReAct orchestrator, tools, subagents, skill learning
-  router/                Intelligent routing (local + 9Router.ai)
   httputil/              Session management, AutoThrottle, response cache, WAF detection
   memory/                Intelligence graph, loot DB, action journal
   sandbox/               Docker sandbox execution
@@ -311,7 +308,6 @@ assets/                  Logos and charts
 | --- | --- |
 | [ARCHITECTURE.md](ARCHITECTURE.md) | Detailed architecture with all subsystems |
 | [docs/TUI.md](docs/TUI.md) | TUI guide, shortcuts, themes, commands |
-| [docs/ROUTING.md](docs/ROUTING.md) | Intelligent routing (local + 9Router.ai) |
 | [docs/PROVIDERS.md](docs/PROVIDERS.md) | Provider setup and switching guide |
 | [docs/TOOLS.md](docs/TOOLS.md) | Complete tool reference catalog |
 | [docs/SESSION_MANAGEMENT.md](docs/SESSION_MANAGEMENT.md) | Sessions, throttle, cache, WAF detection |
@@ -344,4 +340,10 @@ GNU AGPL v3
 
 ## Star History
 
-![Star History](./assets/star-history.svg)
+<a href="https://star-history.com/#0xP4X/drogonclaw&Date">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="https://api.star-history.com/svg?repos=0xP4X/drogonclaw&type=Date&theme=dark" />
+    <source media="(prefers-color-scheme: light)" srcset="https://api.star-history.com/svg?repos=0xP4X/drogonclaw&type=Date" />
+    <img alt="Star History Chart" src="https://api.star-history.com/svg?repos=0xP4X/drogonclaw&type=Date" />
+  </picture>
+</a>

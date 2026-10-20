@@ -20,9 +20,6 @@ DrogonClaw features a professional terminal user interface (TUI) built with [Bub
 │                                       │  Entities: 45              │
 │                                       │  Links: 78                 │
 │                                       │                            │
-│                                       │  ROUTING                   │
-│                                       │  Mode: ● AUTO              │
-│                                       │  Savings: $2.34            │
 ├─────────────────────────────────────────────────────────────────────┤
 │ ● AUTO │ EXECUTING │ step 3/5 │ Ctrl+P cmds │ Ctrl+A auto │       │ Status
 ├─────────────────────────────────────────────────────────────────────┤
@@ -107,9 +104,8 @@ Commands are grouped the same way `/help` renders them — one registry, zero dr
 
 | Command | Arguments | Description |
 |---------|-----------|-------------|
-| `/config` | `[set KEY VALUE]` | View or modify settings (provider, model, routing, theme, execution) |
+| `/config` | `[set KEY VALUE]` | View or modify settings (provider, model, theme, execution) |
 | `/set` | `<KEY> <VALUE>` | Quickly set a config value (alias: `/config set`) |
-| `/router` | `[auto\|local\|9router\|off\|status]` | Configure intelligent routing |
 | `/providers` | - | Provider health & routing status dashboard |
 | `/theme` | `[name]` | Switch color theme (dark/light/dracula/nord/gruvbox) |
 | `/auto` | `[on\|off]` | Toggle autopilot — auto-accept long-running tools (`Ctrl+A`) |
@@ -128,7 +124,7 @@ Runtime controls via `/set` / `/config set`:
 |---------|-----------|-------------|
 | `/help` | - | Show complete command reference |
 | `/status` | - | Session metrics: runtime, tools run, findings, current phase |
-| `/cost` | - | Token usage breakdown: input/output tokens, cost, routing savings |
+| `/cost` | - | Token usage breakdown: input/output tokens, cost |
 | `/health` | - | Environment diagnostics: Docker, dependencies, sandbox readiness |
 | `/timeline` | - | Execution log: when each tool ran, duration, results summary |
 | `/findings` | - | Detection summary: vulnerabilities, credentials, flags |
@@ -357,7 +353,6 @@ After successful exploits, DrogonClaw automatically saves techniques as reusable
 
 ## 📚 See Also
 
-- [ROUTING.md](ROUTING.md) - Intelligent routing guide
 - [PROVIDERS.md](PROVIDERS.md) - Provider configuration
 - [TOOLS.md](TOOLS.md) - Available tools reference
 - [DEVELOPMENT.md](DEVELOPMENT.md) - Contributing guide
