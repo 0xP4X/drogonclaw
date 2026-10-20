@@ -600,7 +600,7 @@ func uiCommands() []slashCommand {
 			},
 		},
 		{
-			names:    []string{"/subagents", "/tasks"},
+			names:    []string{"/subagents", "/tasks", "/agents"},
 			category: catUI,
 			desc:     "Live subagent task panel (Ctrl+X s)",
 			run: func(m *Model, _ string) (*Model, tea.Cmd) {

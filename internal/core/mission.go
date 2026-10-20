@@ -235,6 +235,23 @@ func looksLikeReconMission(objective string) *MissionPlan {
 			ExpectedOutcome: "Discovered directories and files",
 			Status:          StepPending,
 		})
+	case strings.Contains(text, "vuln"):
+		steps = append(steps,
+			MissionStep{
+				ID:              "a-2",
+				Action:          "Active port scan (run_nmap)",
+				TargetAssetID:   target,
+				ExpectedOutcome: "Open ports and services",
+				Status:          StepPending,
+			},
+			MissionStep{
+				ID:              "a-3",
+				Action:          "Vulnerability scan (run_nuclei)",
+				TargetAssetID:   target,
+				ExpectedOutcome: "Confirmed vulnerabilities with severity and evidence",
+				Status:          StepPending,
+			},
+		)
 	case strings.Contains(text, "scan"), strings.Contains(text, "ports"):
 		steps = append(steps, MissionStep{
 			ID:              "a-2",
