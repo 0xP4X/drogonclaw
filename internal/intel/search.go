@@ -48,6 +48,12 @@ func activeSearchBackends(apiKey string) []searchBackend {
 	if exaKey := os.Getenv("EXA_API_KEY"); exaKey != "" {
 		backends = append(backends, searchBackend{"exa", true, exaSearchCtx})
 	}
+	if os.Getenv("TAVILY_API_KEY") != "" {
+		backends = append(backends, searchBackend{"tavily", true, tavilySearchCtx})
+	}
+	if searxngBaseURL() != "" {
+		backends = append(backends, searchBackend{"searxng", false, searxngSearchCtx})
+	}
 	backends = append(backends, searchBackend{"duckduckgo", false, ddgSearchCtx})
 	return backends
 }
@@ -72,8 +78,11 @@ func SearchContext(ctx context.Context, query, apiKey string, numResults int) ([
 	var lastErr error
 	for _, b := range activeSearchBackends(apiKey) {
 		key := apiKey
-		if b.name == "exa" {
+		switch b.name {
+		case "exa":
 			key = os.Getenv("EXA_API_KEY")
+		case "tavily":
+			key = os.Getenv("TAVILY_API_KEY")
 		}
 		results, berr := b.fn(ctx, query, numResults, key)
 		if berr != nil {

@@ -256,7 +256,7 @@ func unverifiedImpactWarnings(final string, recs []toolOutputEvidence) []string 
 // outside page rather than produced by an executed security tool.
 func isModelAuthoredTool(name string) bool {
 	switch name {
-	case "web_search", "fetch_url", "deep_research", "ask_operator", "save_document",
+	case "web_search", "fetch_url", "deep_research", "ask_operator", "save_document", "fetch_patch",
 		"create_skill", "update_directive", "update_neural_memory", "todo_write", "spawn_subagent":
 		return true
 	}
