@@ -280,6 +280,13 @@ var longRunningTools = map[string]time.Duration{
 	"deep_research":               2 * time.Minute,
 	"osint_certs":                 1 * time.Minute,
 	"run_forensics_triage":        3 * time.Minute,
+	"run_afl":                     5 * time.Minute,
+	"run_crash_triage":            5 * time.Minute,
+	"run_asan":                    3 * time.Minute,
+	"run_radare2":                 2 * time.Minute,
+	"run_binwalk":                 2 * time.Minute,
+	"run_yara":                    1 * time.Minute,
+	"run_gau":                     1 * time.Minute,
 	"autonomous_fuzzing_engine":   5 * time.Minute,
 	"dynamic_payload_compiler":    5 * time.Minute,
 	"advanced_web_exploiter":      5 * time.Minute,
@@ -1232,7 +1239,7 @@ func formatArgs(raw string) string {
 		v := m[k]
 		parts = append(parts, fmt.Sprintf("%s: %v", k, v))
 	}
-	return strings.Join(parts, " | ")
+	return strings.Join(parts, ", ")
 }
 
 // sanitizeToolOutput strips XML-like tags and known prompt injection patterns

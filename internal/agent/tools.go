@@ -346,6 +346,10 @@ var findingTools = map[string]bool{
 	"run_checksec":         true,
 	"run_volatility3":      true,
 	"run_forensics_triage": true,
+	"run_afl":              true,
+	"run_crash_triage":     true,
+	"run_asan":             true,
+	"run_gau":              true,
 	"binary_recon":         true,
 	"binary_gdb_run":       true,
 	"ad_dump_lsass":        true,
@@ -639,6 +643,7 @@ func (r *ToolRegistry) Definitions() []openai.ChatCompletionToolParam {
 
 	// Phase 2: Structured tool wrapper definitions
 	defs = append(defs, toolWrapperDefinitions()...)
+	defs = append(defs, zeroDayWrapperDefinitions()...)
 
 	// Skills from manifest
 	for _, skill := range r.manifest.Skills {
@@ -851,6 +856,29 @@ func (r *ToolRegistry) Definitions() []openai.ChatCompletionToolParam {
 		Parameters: openai.FunctionParameters{"type": "object", "properties": map[string]interface{}{
 			"domain": map[string]interface{}{"type": "string", "description": "Target domain to enumerate"},
 		}, "required": []string{"domain"}},
+	}})
+	defs = append(defs, openai.ChatCompletionToolParam{Type: "function", Function: openai.FunctionDefinitionParam{
+		Name: "osint_urlscan", Description: openai.String("Search urlscan.io for live/historical scans of a domain — page resources, DOM snapshots, redirect chains, and contacts. No API key required."),
+		Parameters: openai.FunctionParameters{"type": "object", "properties": map[string]interface{}{
+			"target": map[string]interface{}{"type": "string", "description": "Domain, hostname, IP, or URL to search"},
+		}, "required": []string{"target"}},
+	}})
+	defs = append(defs, openai.ChatCompletionToolParam{Type: "function", Function: openai.FunctionDefinitionParam{
+		Name: "osint_wayback", Description: openai.String("Wayback Machine CDX lookup — historical URLs for a domain: old endpoints, parameters, and deleted pages. No API key required."),
+		Parameters: openai.FunctionParameters{"type": "object", "properties": map[string]interface{}{
+			"domain": map[string]interface{}{"type": "string", "description": "Domain to query archived URLs for"},
+			"limit":  map[string]interface{}{"type": "integer", "description": "Max URLs (default 100)"},
+		}, "required": []string{"domain"}},
+	}})
+	defs = append(defs, openai.ChatCompletionToolParam{Type: "function", Function: openai.FunctionDefinitionParam{
+		Name: "fetch_patch", Description: openai.String("Fetch and summarize a unified diff from a GitHub commit, PR, or compare range. Diff-driving zero-day research: see exactly what an upstream security fix changed, then test the vulnerable version."),
+		Parameters: openai.FunctionParameters{"type": "object", "properties": map[string]interface{}{
+			"repo":   map[string]interface{}{"type": "string", "description": "owner/name (e.g. 'torvalds/linux')"},
+			"commit": map[string]interface{}{"type": "string", "description": "Commit SHA for a single-commit diff"},
+			"pr":     map[string]interface{}{"type": "string", "description": "Pull request number"},
+			"base":   map[string]interface{}{"type": "string", "description": "Base ref for a compare range"},
+			"head":   map[string]interface{}{"type": "string", "description": "Head ref for a compare range"},
+		}, "required": []string{"repo"}},
 	}})
 	defs = append(defs, openai.ChatCompletionToolParam{Type: "function", Function: openai.FunctionDefinitionParam{
 		Name: "lookup_cve", Description: openai.String("Search local CVE database for vulnerabilities matching a product and version. Returns CVE IDs, CVSS scores, descriptions."),
@@ -1335,7 +1363,8 @@ func classifyToolPolicy(name string) toolPolicy {
 		name == "profile_target" || name == "web_search" || name == "fetch_url" ||
 		name == "deep_research" || name == "lookup_cve" || name == "binary_recon" ||
 		name == "analyze_source_code" || name == "binary_gdb_run" || name == "run_sast" ||
-		name == "run_attack_plan" || name == "run_sliver":
+		name == "run_attack_plan" || name == "run_sliver" || name == "fetch_patch" ||
+		name == "run_crash_triage" || name == "run_gau":
 		return toolPolicyObserve
 	case name == "download_loot" || name == "shell_session_exec" || name == "deploy_pivot" ||
 		name == "route_traffic" || name == "auto_privesc" || name == "establish_persistence" ||
@@ -1537,6 +1566,7 @@ func (r *ToolRegistry) executionModeLabel() string {
 func (r *ToolRegistry) registerBuiltins() {
 	// Register all Phase 2 structured tool wrappers
 	r.registerToolWrappers()
+	r.registerZeroDayWrappers()
 	r.registerWebTools()
 
 	r.builtins["shell_execute"] = func(ctx context.Context, args map[string]any) string {
@@ -2822,6 +2852,66 @@ OUTPUT ONLY THE SOURCE CODE. NO EXPLANATIONS. NO MARKDOWN.`, command)
 			return fmt.Sprintf("[DNS Error] %v", err)
 		}
 		return res.Summary
+	}
+
+	r.builtins["osint_urlscan"] = func(ctx context.Context, args map[string]any) string {
+		target, _ := args["target"].(string)
+		if target == "" {
+			return "[Error] target is required"
+		}
+		res, err := intel.URLScanLookup(target)
+		if err != nil {
+			return fmt.Sprintf("[URLScan Error] %v", err)
+		}
+		return res.Summary
+	}
+
+	r.builtins["osint_wayback"] = func(ctx context.Context, args map[string]any) string {
+		domain, _ := args["domain"].(string)
+		if domain == "" {
+			return "[Error] domain is required"
+		}
+		res, err := intel.WaybackLookup(domain)
+		if err != nil {
+			return fmt.Sprintf("[Wayback Error] %v", err)
+		}
+		return res.Summary
+	}
+
+	r.builtins["fetch_patch"] = func(ctx context.Context, args map[string]any) string {
+		repo, _ := args["repo"].(string)
+		commit, _ := args["commit"].(string)
+		base, _ := args["base"].(string)
+		head, _ := args["head"].(string)
+		pr, _ := args["pr"].(string)
+		summary, err := intel.FetchPatch(ctx, repo, commit, base, head, pr)
+		if err != nil {
+			return fmt.Sprintf("[Patch Error] %v", err)
+		}
+		var sb strings.Builder
+		sb.WriteString(fmt.Sprintf("=== Patch: %s ===\n", summary.Repo))
+		sb.WriteString(fmt.Sprintf("Files changed: %d | +%d / -%d\n", len(summary.Files), summary.TotalAdded, summary.TotalRemoved))
+		for i, f := range summary.Files {
+			if i >= 40 {
+				sb.WriteString(fmt.Sprintf("  … +%d more files\n", len(summary.Files)-40))
+				break
+			}
+			sb.WriteString(fmt.Sprintf("  %s  +%d/-%d\n", f.Path, f.Added, f.Removed))
+		}
+		if len(summary.CVEs) > 0 {
+			sb.WriteString("CVEs referenced: " + strings.Join(summary.CVEs, ", ") + "\n")
+		}
+		if len(summary.SecurityHits) > 0 {
+			sb.WriteString("Security-relevant added lines:\n")
+			for _, h := range summary.SecurityHits {
+				sb.WriteString("  " + h + "\n")
+			}
+		}
+		sb.WriteString("\n--- unified diff ---\n" + summary.Raw)
+		if summary.Truncated {
+			sb.WriteString("\n[diff truncated]")
+		}
+		return sb.String()
 	}
 
 	// ── SELF-REPROGRAMMING BUILTINS ────────────────────────────────────────
