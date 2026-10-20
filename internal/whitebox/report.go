@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
+	"sort"
 	"strings"
 	"time"
 )
@@ -47,12 +49,26 @@ func (r *Report) renderMarkdown() string {
 	for _, f := range r.Findings {
 		byClass[f.Class]++
 	}
-	for _, c := range []string{"injection", "xss", "ssrf", "authn", "authz"} {
+	known := []string{"injection", "xss", "ssrf", "authn", "authz", "unknown"}
+	printed := 0
+	for _, c := range known {
 		if n, ok := byClass[c]; ok {
 			fmt.Fprintf(&b, "- **%s**: %d\n", strings.ToUpper(c), n)
+			printed++
 		}
 	}
-	if len(byClass) == 0 {
+	var rest []string
+	for c := range byClass {
+		if !slices.Contains(known, c) {
+			rest = append(rest, c)
+		}
+	}
+	sort.Strings(rest)
+	for _, c := range rest {
+		fmt.Fprintf(&b, "- **%s**: %d\n", strings.ToUpper(c), byClass[c])
+		printed++
+	}
+	if printed == 0 {
 		fmt.Fprintf(&b, "_No findings._\n")
 	}
 

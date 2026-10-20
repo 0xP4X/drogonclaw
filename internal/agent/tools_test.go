@@ -5,6 +5,7 @@ import (
 	"strings"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"github.com/0xP4X/drogonclaw-go/internal/memory"
 )
@@ -156,5 +157,90 @@ func TestUpdateNeuralMemoryCoercion(t *testing.T) {
 				t.Fatalf("for test %q: expected operator name %q, got %+v", tt.name, tt.expected, profile)
 			}
 		})
+	}
+}
+
+func hasFindingMarker(list []string, marker string) bool {
+	for _, v := range list {
+		if v == marker {
+			return true
+		}
+	}
+	return false
+}
+
+func TestExploitMarkersNegation(t *testing.T) {
+	cases := []struct {
+		name string
+		out  string
+		want bool
+	}{
+		{"plain success", "exploit success on target", true},
+		{"auth bypass", "[high] authentication bypass in /admin", true},
+		{"rce template", "[critical] remote code execution via log4j", true},
+		{"negated bypass", "not vulnerable to authentication bypass", false},
+		{"failed prefix", "failed authentication bypass attempt", false},
+		{"no rce", "no remote code execution was observed", false},
+		{"cannot exploit", "cannot confirm exploit success from probe", false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := exploitMarkersPresent(strings.ToLower(tc.out)); got != tc.want {
+				t.Fatalf("exploitMarkersPresent(%q) = %v, want %v", tc.out, got, tc.want)
+			}
+		})
+	}
+}
+
+func TestTokenBoundedContains(t *testing.T) {
+	cases := []struct {
+		haystack string
+		token    string
+		want     bool
+	}{
+		{"[critical] sqli", "critical", true},
+		{"non-critical issue", "critical", false},
+		{"highly suspicious", "high", false},
+		{"[high] exposure", "high", true},
+		{"highlighted", "high", false},
+	}
+	for _, tc := range cases {
+		if got := tokenBoundedContains(tc.haystack, tc.token); got != tc.want {
+			t.Fatalf("tokenBoundedContains(%q, %q) = %v, want %v", tc.haystack, tc.token, got, tc.want)
+		}
+	}
+}
+
+func TestCutRunesAt(t *testing.T) {
+	if got := cutRunesAt("hello", 10); got != "hello" {
+		t.Fatalf("short string must pass through, got %q", got)
+	}
+	long := strings.Repeat("\u00e9", 100)
+	got := cutRunesAt(long, 51)
+	if !utf8.ValidString(got) {
+		t.Fatalf("cut split a rune: %q", got)
+	}
+	if len(got) != 50 {
+		t.Fatalf("expected 50 bytes (25 runes), got %d", len(got))
+	}
+}
+
+func TestExtractFindingsRejectsNegatedExploit(t *testing.T) {
+	if got := extractFindings("run_nuclei", "no remote code execution observed on target"); len(got) != 0 {
+		t.Fatalf("negated RCE must not be a finding: %v", got)
+	}
+	if got := extractFindings("run_nuclei", "[critical] remote code execution confirmed"); !hasFindingMarker(got, "exploit:confirmed") {
+		t.Fatalf("confirmed RCE must be a finding: %v", got)
+	}
+}
+
+func TestExtractFindingsDNSRequiresRecordLines(t *testing.T) {
+	loose := "metadata: a: mx: ns: talking about data:"
+	if got := extractFindings("run_nuclei", loose); hasFindingMarker(got, "recon:dns") {
+		t.Fatalf("loose colon words must not count as DNS records: %v", got)
+	}
+	strict := "A: 10.0.0.1\nMX: mail.target.test\nNS: ns1.target.test"
+	if got := extractFindings("run_nuclei", strict); !hasFindingMarker(got, "recon:dns") {
+		t.Fatalf("line-anchored DNS records should count: %v", got)
 	}
 }

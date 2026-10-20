@@ -116,6 +116,16 @@ func (m *Manager) GetBenchmarkConcurrency() int {
 	return n
 }
 
+func (m *Manager) GetScope() []string {
+	out := m.v.GetStringSlice("SCOPE")
+	if len(out) == 0 {
+		if env := os.Getenv("DROGONCLAW_SCOPE"); env != "" {
+			out = strings.FieldsFunc(env, func(r rune) bool { return r == ',' || r == ';' || r == '\n' })
+		}
+	}
+	return out
+}
+
 func (m *Manager) GetAPIKey() string {
 	provider := m.GetProvider()
 	// The wizard-stored key (config file) always takes precedence over an env
