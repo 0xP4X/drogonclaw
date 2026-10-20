@@ -84,11 +84,10 @@ All commands derive from one registry — `/help` is always the authority.
 - `/swarm <objective>` — Dispatch parallel sub-agent swarm
 - `/health` — Environment diagnostics (Docker, dependencies, sandbox)
 - `/status` — Session metrics: runtime, tools, findings, phase
-- `/cost` — Token usage & cost with routing savings
+- `/cost` — Token usage & cost
 - `/timeline` — Execution log with durations & results
 - `/findings` — Detection summary (vulns, creds, flags)
 - `/config [set KEY VALUE]` / `/set <KEY> <VALUE>` — View or modify settings
-- `/router [auto|local|9router|off|status]` — Intelligent routing
 - `/providers` — Provider health & routing dashboard
 - `/theme [name]` — Switch color theme (dark/light/dracula/nord/gruvbox)
 - `/set EXECUTION_MODE [manual|autonomous]` — Runtime: autonomous execution
