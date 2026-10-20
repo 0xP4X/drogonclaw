@@ -8,6 +8,7 @@ import (
 	"regexp"
 	"sort"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/0xP4X/drogonclaw-go/internal/core"
@@ -93,6 +94,13 @@ func (o *Orchestrator) bindEventSink(events chan<- Event) func() {
 }
 
 // Orchestrator is the DrogonClaw agent — a hand-rolled ReAct loop.
+// SetAutopilot enables or disables the delegating autopilot mode. Safe to
+// call from any goroutine while a run is in flight.
+func (o *Orchestrator) SetAutopilot(enabled bool) { o.autopilot.Store(enabled) }
+
+// AutopilotEnabled reports the current autopilot state.
+func (o *Orchestrator) AutopilotEnabled() bool { return o.autopilot.Load() }
+
 type Orchestrator struct {
 	provider      *Provider
 	tools         *ToolRegistry
@@ -101,7 +109,7 @@ type Orchestrator struct {
 	maxIterations int
 
 	// Session state
-	Autopilot bool
+	autopilot atomic.Bool
 	Telemetry bool
 	SessionID string
 
@@ -877,7 +885,7 @@ func (o *Orchestrator) Execute(ctx context.Context, userMsg string, events chan<
 			// In autopilot the operator has already delegated authority, so we
 			// skip the prompt entirely. Otherwise we surface an approval event
 			// with an estimated runtime and block until the operator responds.
-			if est, long := isLongRunningTool(tc.Function.Name); long && !o.Autopilot {
+			if est, long := isLongRunningTool(tc.Function.Name); long && !o.AutopilotEnabled() {
 				events <- Event{
 					Type:    EvApproval,
 					Tool:    tc.Function.Name,

@@ -263,21 +263,32 @@ func todoCounts(todos []agent.Todo) (done, inProgress, pending int) {
 	return done, inProgress, pending
 }
 
-// flushThinking appends accumulated reasoning to the transcript as a dim
-// "Thinking" block and clears the buffer. No-op when nothing was buffered.
 func (m *Model) flushThinking() {
-	if strings.TrimSpace(m.thinkingBuf) == "" {
-		m.thinkingBuf = ""
-		return
-	}
-	block := m.renderThinkingBlock(m.thinkingBuf)
+	text := strings.TrimSpace(m.thinkingBuf)
 	m.thinkingBuf = ""
-	if block == "" {
+	if text == "" {
 		return
 	}
-	for _, line := range strings.Split(block, "\n") {
-		m.appendLine(line)
+	body := m.renderThinkingBody(text)
+	if len(body) == 0 {
+		return
 	}
+	b := &thinkingBlock{body: body, collapsed: true}
+	b.start = len(m.lines)
+	m.lines = append(m.lines, m.thinkingHeader(true))
+	b.end = b.start + 1
+	m.thinkingBlocks = append(m.thinkingBlocks, b)
+	if len(m.thinkingBlocks) > maxThinkingBlocks {
+		m.thinkingBlocks = m.thinkingBlocks[len(m.thinkingBlocks)-maxThinkingBlocks:]
+	}
+	if len(m.lines) > maxOutputLines {
+		overflow := len(m.lines) - maxOutputLines
+		m.lines = truncateOutput(m.lines)
+		m.reconcileThinkingBlocks(overflow)
+		m.invalidateWrapCache()
+		m.invalidateSubagentLineIndices()
+	}
+	m.updateViewportContent()
 }
 
 // renderInlineFindingsBadges renders findings inline after each run with the

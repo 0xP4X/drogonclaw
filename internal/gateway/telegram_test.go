@@ -2,12 +2,15 @@ package gateway
 
 import (
 	"context"
+	"errors"
 	"strings"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"github.com/0xP4X/drogonclaw-go/internal/agent"
 	"github.com/0xP4X/drogonclaw-go/internal/memory"
+	tele "gopkg.in/telebot.v3"
 )
 
 func agentEvent(t agent.EventType, tool, args string) agent.Event {
@@ -310,5 +313,124 @@ func TestAutopilotHTML(t *testing.T) {
 	}
 	if !strings.Contains(off, "off") {
 		t.Errorf("autopilot off render wrong: %q", off)
+	}
+}
+
+func TestClassifyEditError(t *testing.T) {
+	for _, err := range []error{tele.ErrMessageNotModified, tele.ErrSameMessageContent, tele.FloodError{RetryAfter: 5}} {
+		if got := classifyEditError(err); got != editBenign {
+			t.Errorf("classifyEditError(%v) = %v, want benign", err, got)
+		}
+	}
+	for _, err := range []error{
+		tele.ErrCantEditMessage,
+		tele.ErrChatNotFound,
+		tele.NewError(400, "Bad Request: message to edit not found"),
+		tele.NewError(400, "Forbidden: bot was blocked by the user"),
+	} {
+		if got := classifyEditError(err); got != editCollapse {
+			t.Errorf("classifyEditError(%v) = %v, want collapse", err, got)
+		}
+	}
+	if got := classifyEditError(errors.New("dial tcp: i/o timeout")); got != editRetry {
+		t.Errorf("transient network error must retry, got %v", got)
+	}
+}
+
+func TestChunkTextPrefersNewlineBoundary(t *testing.T) {
+	var sb strings.Builder
+	for i := 0; i < 400; i++ {
+		sb.WriteString("line of findings data\n")
+	}
+	text := sb.String()
+	chunks := chunkText(text, 500)
+	if len(chunks) < 2 {
+		t.Fatalf("expected multiple chunks, got %d", len(chunks))
+	}
+	for i, c := range chunks {
+		if utf8.RuneCountInString(c) > 500 {
+			t.Errorf("chunk %d too long: %d runes", i, utf8.RuneCountInString(c))
+		}
+	}
+	if !strings.HasSuffix(chunks[0], "\n") {
+		t.Errorf("first chunk should end on a newline boundary")
+	}
+	if got := strings.Join(chunks, ""); got != text {
+		t.Errorf("chunking must preserve content")
+	}
+}
+
+func TestOwnsMessage(t *testing.T) {
+	s := &missionSession{panel: &tele.Message{ID: 42}}
+	if !s.ownsMessage(&tele.Message{ID: 42}) {
+		t.Fatal("matching panel message must be owned")
+	}
+	if s.ownsMessage(&tele.Message{ID: 7}) {
+		t.Fatal("stale callback must not match")
+	}
+	if s.ownsMessage(nil) {
+		t.Fatal("nil message must not match")
+	}
+	s.panel = nil
+	if s.ownsMessage(&tele.Message{ID: 42}) {
+		t.Fatal("collapsed panel must not match")
+	}
+}
+
+func TestApplyApprovalSetsPanel(t *testing.T) {
+	s := &missionSession{ctx: context.Background(), started: time.Now(), pump: make(chan struct{}, 1)}
+	s.apply(agent.Event{Type: agent.EvApproval, Tool: "run_ffuf", Content: "10m0s"})
+	if !s.awaiting || !strings.Contains(s.awaitNote, "Ffuf") || !strings.Contains(s.awaitNote, "10m0s") {
+		t.Fatalf("approval panel not set: %v %q", s.awaiting, s.awaitNote)
+	}
+}
+
+func TestApplyDoneScrubsFinal(t *testing.T) {
+	s := &missionSession{ctx: context.Background(), started: time.Now(), pump: make(chan struct{}, 1)}
+	s.apply(agent.Event{Type: agent.EvDone, Content: "leaked api_key=supersecret12345 here"})
+	if strings.Contains(s.final, "supersecret12345") {
+		t.Fatalf("final must be scrubbed: %q", s.final)
+	}
+}
+
+func TestStreamingScrubAcrossDeltas(t *testing.T) {
+	s := &missionSession{ctx: context.Background(), started: time.Now(), pump: make(chan struct{}, 1)}
+	s.apply(agent.Event{Type: agent.EvToken, Content: "Authorization: Bearer abcdef"})
+	s.apply(agent.Event{Type: agent.EvToken, Content: "1234567890abcdef tail"})
+	if strings.Contains(s.streamingHTML(), "abcdef1234567890abcdef") {
+		t.Fatal("token split across deltas must still be scrubbed")
+	}
+}
+
+func TestNoteRunErrorFoldsIntoFinal(t *testing.T) {
+	s := &missionSession{ctx: context.Background(), started: time.Now(), pump: make(chan struct{}, 1)}
+	s.noteRunError(errors.New("provider exploded: api_key=supersecret12345"))
+	if !strings.Contains(s.errLine, "provider exploded") {
+		t.Fatalf("errLine not set: %q", s.errLine)
+	}
+	if strings.Contains(s.errLine, "supersecret12345") {
+		t.Fatalf("errLine must be scrubbed: %q", s.errLine)
+	}
+	s.setFinished()
+	if !strings.Contains(s.finalText(), "provider exploded") {
+		t.Fatalf("final must fold the run error: %q", s.finalText())
+	}
+}
+
+func TestIsSignalExtended(t *testing.T) {
+	if isSignal("Host 10.0.0.9 unreachable") {
+		t.Error("unreachable host must not count as a signal")
+	}
+	if !isSignal("Directory listing found at /backup/") {
+		t.Error("directory listing should count as a signal")
+	}
+	if !isSignal("Login successful for admin") {
+		t.Error("successful login should count as a signal")
+	}
+	if isSignal("403 Forbidden") {
+		t.Error("forbidden response must not count as a signal")
+	}
+	if isSignal("No hosts are up") {
+		t.Error("no-hosts summary must not count as a signal")
 	}
 }

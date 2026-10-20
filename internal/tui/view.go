@@ -216,41 +216,140 @@ func (m Model) renderExecutingLine() string {
 		Render(line)
 }
 
-// renderThinkingBlock renders model reasoning as a compact dim block behind a
-// left rule (opencode's intended thinking-block design). Verbose reasoning is
-// head-truncated with a line count so one model cannot flood the transcript.
-func (m *Model) renderThinkingBlock(text string) string {
+type thinkingBlock struct {
+	body      []string
+	start     int
+	end       int
+	collapsed bool
+}
+
+const maxThinkingBlocks = 20
+
+func (m *Model) thinkingHeader(collapsed bool) string {
+	marker := "+"
+	if !collapsed {
+		marker = "-"
+	}
+	style := lipgloss.NewStyle().Foreground(m.theme.Warning)
+	return "  " + style.Render(marker+" Thought")
+}
+
+func (m *Model) activeThinkingLine() string {
+	style := lipgloss.NewStyle().Foreground(m.theme.Warning)
+	return "  " + style.Render(m.spinner.View()+" Thinking")
+}
+
+func (m *Model) renderThinkingBody(text string) []string {
 	text = strings.TrimSpace(text)
 	if text == "" {
-		return ""
+		return nil
 	}
-	border := lipgloss.NewStyle().Foreground(m.theme.BorderSubtle).Render("┃")
-	header := lipgloss.NewStyle().Foreground(m.theme.TextMuted).Bold(true).Render("Thinking")
-	body := lipgloss.NewStyle().Foreground(m.theme.TextDim).Italic(true)
-
-	lines := strings.Split(text, "\n")
-	const maxBody = 8
-	var sb strings.Builder
-	sb.WriteString(border + " " + header)
-	sb.WriteString("\n")
-	shown := 0
-	for _, raw := range lines {
-		if shown >= maxBody {
-			break
-		}
-		line := strings.TrimRight(raw, " \t")
+	body := lipgloss.NewStyle().Foreground(m.theme.TextMuted)
+	raw := strings.Split(text, "\n")
+	total := countNonBlank(raw)
+	const maxBody = 200
+	out := make([]string, 0, min(maxBody, total))
+	for _, line := range raw {
+		line = strings.TrimRight(line, " \t")
 		if strings.TrimSpace(line) == "" {
 			continue
 		}
-		sb.WriteString(border + " " + body.Render(truncateVisible(line, max(20, m.width-6))))
-		sb.WriteString("\n")
-		shown++
+		if len(out) >= maxBody {
+			continue
+		}
+		out = append(out, "    "+body.Render(truncateVisible(line, max(20, m.width-8))))
 	}
-	if remaining := countNonBlank(lines) - shown; remaining > 0 {
-		sb.WriteString(border + " " + body.Render(fmt.Sprintf("… +%d more lines", remaining)))
-		sb.WriteString("\n")
+	if total > maxBody {
+		out = append(out, "    "+body.Render(fmt.Sprintf("… +%d more lines", total-maxBody)))
 	}
-	return strings.TrimRight(sb.String(), "\n")
+	return out
+}
+
+func (m *Model) expandLatestThinking() bool {
+	for i := len(m.thinkingBlocks) - 1; i >= 0; i-- {
+		b := m.thinkingBlocks[i]
+		if !b.collapsed {
+			continue
+		}
+		replacement := make([]string, 0, len(b.body)+1)
+		replacement = append(replacement, m.thinkingHeader(false))
+		replacement = append(replacement, b.body...)
+		oldEnd := b.end
+		m.replaceLineRange(b.start, b.end, replacement)
+		b.end = b.start + len(replacement)
+		b.collapsed = false
+		m.shiftThinkingBlocks(oldEnd, len(replacement)-(oldEnd-b.start))
+		m.afterThinkingToggle()
+		return true
+	}
+	return false
+}
+
+func (m *Model) collapseLatestThinking() bool {
+	for i := len(m.thinkingBlocks) - 1; i >= 0; i-- {
+		b := m.thinkingBlocks[i]
+		if b.collapsed {
+			continue
+		}
+		removed := b.end - b.start
+		oldEnd := b.end
+		m.replaceLineRange(b.start, b.end, []string{m.thinkingHeader(true)})
+		b.end = b.start + 1
+		b.collapsed = true
+		m.shiftThinkingBlocks(oldEnd, 1-removed)
+		m.afterThinkingToggle()
+		return true
+	}
+	return false
+}
+
+func (m *Model) replaceLineRange(start, end int, replacement []string) {
+	if start < 0 || end > len(m.lines) || start > end {
+		return
+	}
+	tail := append([]string(nil), m.lines[end:]...)
+	m.lines = append(m.lines[:start], replacement...)
+	m.lines = append(m.lines, tail...)
+}
+
+func (m *Model) shiftThinkingBlocks(from, delta int) {
+	if delta == 0 {
+		return
+	}
+	for _, b := range m.thinkingBlocks {
+		if b.start >= from {
+			b.start += delta
+			b.end += delta
+		}
+	}
+}
+
+func (m *Model) reconcileThinkingBlocks(overflow int) {
+	if overflow <= 0 {
+		return
+	}
+	kept := m.thinkingBlocks[:0]
+	shift := 1 - overflow
+	for _, b := range m.thinkingBlocks {
+		if b.start < overflow {
+			continue
+		}
+		b.start += shift
+		b.end += shift
+		kept = append(kept, b)
+	}
+	m.thinkingBlocks = kept
+}
+
+func (m *Model) afterThinkingToggle() {
+	if len(m.lines) > maxOutputLines {
+		overflow := len(m.lines) - maxOutputLines
+		m.lines = truncateOutput(m.lines)
+		m.reconcileThinkingBlocks(overflow)
+	}
+	m.invalidateWrapCache()
+	m.invalidateSubagentLineIndices()
+	m.updateViewportContent()
 }
 
 func countNonBlank(lines []string) int {
@@ -849,6 +948,10 @@ func (m *Model) updateViewportContent() {
 		}
 	}
 
+	if m.executing && strings.TrimSpace(m.thinkingBuf) != "" {
+		base += "\n" + m.activeThinkingLine()
+	}
+
 	m.viewport.Width = vpWidth
 	m.viewport.Height = vpHeight
 	m.viewport.SetContent(base)
@@ -913,7 +1016,9 @@ func (m *Model) appendLine(raw string) {
 		m.lines = append(m.lines, line)
 	}
 	if len(m.lines) > maxOutputLines {
+		overflow := len(m.lines) - maxOutputLines
 		m.lines = truncateOutput(m.lines)
+		m.reconcileThinkingBlocks(overflow)
 		m.invalidateWrapCache()
 		m.invalidateSubagentLineIndices()
 	}
@@ -1259,6 +1364,7 @@ func renderHelp() string {
 		{"Ctrl+D", "Show token usage / cost"},
 		{"Ctrl+E", "Open output in pager"},
 		{"Ctrl+Y", "Copy transcript"},
+		{"+ / -", "Expand / collapse latest thinking block"},
 		{"Ctrl+C", "Cancel task (double-press) or quit"},
 		{"↑/↓", "Scroll output"},
 		{"Alt+↑/↓", "Browse input history"},

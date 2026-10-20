@@ -140,7 +140,7 @@ func runChallenge(ctx context.Context, ch Challenge, cfg *config.Manager, manife
 	tools := agent.NewToolRegistry(manifest, sb, validator, loot, cfg, graph, provider)
 	sessionID := fmt.Sprintf("bench-%s", ch.ID)
 	orch := agent.NewOrchestratorWithJournal(provider, tools, sysPrompt, sessionID, graph, memory.NewActionJournal(sessionID), 100)
-	orch.Autopilot = true // headless: no operator to approve gates
+	orch.SetAutopilot(true) // headless: no operator to approve gates
 
 	goal := buildGoal(ch)
 

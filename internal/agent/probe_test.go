@@ -73,7 +73,7 @@ func TestProbeTelegramWhois(t *testing.T) {
 		}
 	}
 
-	orch.Autopilot = true
+	orch.SetAutopilot(true)
 	t.Log("AUTOPILOT ON")
 
 	events := make(chan Event)
