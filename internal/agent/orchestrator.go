@@ -428,6 +428,11 @@ func isDeferralAnswer(s string) bool {
 		"currently gathering", "currently collecting", "currently running",
 		"once the data", "once the results", "in progress",
 		"gathering information", "will report back",
+		"tools are still running", "calls are still running",
+		"just dispatched", "waiting on stdout", "awaiting stdout",
+		"waiting for stdout", "waiting for the results", "waiting for results",
+		"once they return", "once it returns",
+		"as soon as they return", "as soon as it returns",
 	} {
 		if strings.Contains(low, p) {
 			return true
@@ -886,13 +891,20 @@ func (o *Orchestrator) Execute(ctx context.Context, userMsg string, events chan<
 				}
 			}
 
-			if !deferralNudged && toolsExecutedThisRun > 0 && isDeferralAnswer(finalContent) {
+			deferralText := finalContent
+			if strings.TrimSpace(deferralText) == "" {
+				deferralText = resp.Reasoning
+			}
+			if !deferralNudged && toolsExecutedThisRun > 0 && isDeferralAnswer(deferralText) {
 				nudge := "[SYSTEM] The tool results above are already complete — nothing is still running. Synthesize the final report for the operator NOW from these results with NO further tool calls. Do not say 'stand by'."
 				messages = append(messages, openai.UserMessage(nudge))
 				o.history = append(o.history, openai.UserMessage(nudge))
 				o.retainHistory()
 				deferralNudged = true
 				continue
+			}
+			if deferralNudged && isDeferralAnswer(deferralText) && len(o.recentToolOutputs) > 0 {
+				finalContent = "All tool calls already completed — the pending-tools claim above was incorrect. Raw evidence collected:" + buildResultsAppendix(o.recentToolOutputs)
 			}
 
 			if plan != nil && plan.IsValidMission && len(plan.Steps) > 0 && !planFinalNudged && toolsExecutedThisRun > 0 && plan.AllCompleted() {

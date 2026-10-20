@@ -1,11 +1,13 @@
 package intel
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"io"
 	"net/http"
 	"net/url"
+	"os/exec"
 	"sort"
 	"strings"
 	"time"
@@ -282,9 +284,23 @@ func VirusTotalLookup(target, apiKey string) (*OSINTResult, error) {
 
 // ── WHOIS / RDAP ─────────────────────────────────────────────────────────────
 
-// WHOISLookup performs a WHOIS lookup via the RDAP protocol (no API key required).
-// Deeply parses vCard entities for registrant/abuse contact information.
+// WHOISLookup performs a WHOIS lookup via RDAP, falling back to the whois CLI
+// when the registry has no RDAP service (many ccTLDs return 404).
 func WHOISLookup(domain string) (*OSINTResult, error) {
+	res, rdapErr := rdapWHOISLookup(domain)
+	if rdapErr == nil {
+		return res, nil
+	}
+	res, whoisErr := whoisCLILookup(domain)
+	if whoisErr == nil {
+		return res, nil
+	}
+	return nil, fmt.Errorf("%v; whois fallback: %v", rdapErr, whoisErr)
+}
+
+// rdapWHOISLookup performs a WHOIS lookup via the RDAP protocol (no API key required).
+// Deeply parses vCard entities for registrant/abuse contact information.
+func rdapWHOISLookup(domain string) (*OSINTResult, error) {
 	var endpoint string
 	if isIP(domain) {
 		endpoint = fmt.Sprintf("https://rdap.arin.net/registry/ip/%s", domain)
@@ -411,6 +427,65 @@ func WHOISLookup(domain string) (*OSINTResult, error) {
 		Data:    data,
 		Summary: sb.String(),
 	}, nil
+}
+
+func whoisCLILookup(domain string) (*OSINTResult, error) {
+	if !safeWHOISTarget(domain) {
+		return nil, fmt.Errorf("invalid WHOIS target")
+	}
+	path, err := exec.LookPath("whois")
+	if err != nil {
+		return nil, fmt.Errorf("whois binary not installed")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	out, runErr := exec.CommandContext(ctx, path, domain).Output()
+	text := trimWHOISOutput(string(out))
+	if strings.TrimSpace(text) == "" {
+		if runErr != nil {
+			return nil, fmt.Errorf("whois command failed: %w", runErr)
+		}
+		return nil, fmt.Errorf("whois returned no data")
+	}
+	if len(text) > 4000 {
+		text = text[:4000] + "\n… truncated"
+	}
+	return &OSINTResult{
+		Source:  "WHOIS",
+		Target:  domain,
+		Data:    map[string]interface{}{"raw": text},
+		Summary: fmt.Sprintf("=== WHOIS Intelligence (CLI fallback — RDAP unavailable): %s ===\n\n%s\n", domain, text),
+	}, nil
+}
+
+func safeWHOISTarget(s string) bool {
+	if s == "" || strings.HasPrefix(s, "-") {
+		return false
+	}
+	for _, r := range s {
+		switch {
+		case r >= 'a' && r <= 'z':
+		case r >= 'A' && r <= 'Z':
+		case r >= '0' && r <= '9':
+		case r == '.', r == '-', r == ':', r == '_':
+		default:
+			return false
+		}
+	}
+	return true
+}
+
+func trimWHOISOutput(s string) string {
+	lines := strings.Split(s, "\n")
+	out := make([]string, 0, len(lines))
+	for _, line := range lines {
+		upper := strings.ToUpper(line)
+		if strings.Contains(upper, "TERMS OF USE") || strings.Contains(upper, "WHOIS DATA IS PROVIDED") {
+			break
+		}
+		out = append(out, line)
+	}
+	return strings.TrimSpace(strings.Join(out, "\n"))
 }
 
 // parseVCard extracts useful fields from an RDAP vCard array structure.

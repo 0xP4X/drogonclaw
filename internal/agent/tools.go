@@ -142,6 +142,7 @@ type ToolRegistry struct {
 }
 
 const shellDedupWindow = 60 * time.Second
+const subagentDedupWindow = 2 * time.Minute
 const maxRecentCommands = 200
 
 type recentCmd struct {
@@ -239,10 +240,14 @@ func (r *ToolRegistry) latestEvidence() (toolEvidence, bool) {
 }
 
 func (r *ToolRegistry) lookupRecentCommand(cmd string) (string, bool) {
+	return r.lookupRecentWithin(cmd, shellDedupWindow)
+}
+
+func (r *ToolRegistry) lookupRecentWithin(key string, window time.Duration) (string, bool) {
 	r.stateMu.Lock()
 	defer r.stateMu.Unlock()
-	cached, ok := r.recentCommands[cmd]
-	if !ok || time.Since(cached.executed) >= shellDedupWindow {
+	cached, ok := r.recentCommands[key]
+	if !ok || time.Since(cached.executed) >= window {
 		return "", false
 	}
 	return cached.result, true
@@ -867,7 +872,7 @@ func (r *ToolRegistry) Definitions() []openai.ChatCompletionToolParam {
 		Name: "osint_wayback", Description: openai.String("Wayback Machine CDX lookup — historical URLs for a domain: old endpoints, parameters, and deleted pages. No API key required."),
 		Parameters: openai.FunctionParameters{"type": "object", "properties": map[string]interface{}{
 			"domain": map[string]interface{}{"type": "string", "description": "Domain to query archived URLs for"},
-			"limit":  map[string]interface{}{"type": "integer", "description": "Max URLs (default 100)"},
+			"limit":  map[string]interface{}{"type": "integer", "description": "Max URLs to fetch (default/max 4000)"},
 		}, "required": []string{"domain"}},
 	}})
 	defs = append(defs, openai.ChatCompletionToolParam{Type: "function", Function: openai.FunctionDefinitionParam{
@@ -2871,7 +2876,11 @@ OUTPUT ONLY THE SOURCE CODE. NO EXPLANATIONS. NO MARKDOWN.`, command)
 		if domain == "" {
 			return "[Error] domain is required"
 		}
-		res, err := intel.WaybackLookup(domain)
+		limit := 0
+		if v, ok := args["limit"].(float64); ok {
+			limit = int(v)
+		}
+		res, err := intel.WaybackLookupLimit(domain, limit)
 		if err != nil {
 			return fmt.Sprintf("[Wayback Error] %v", err)
 		}
@@ -3275,70 +3284,80 @@ OUTPUT ONLY THE SOURCE CODE. NO EXPLANATIONS. NO MARKDOWN.`, command)
 		return fmt.Sprintf("[SUBAGENT COMPLETE — %s] (Duration: %s)\n%s", name, res.Duration.Round(time.Second), res.Output)
 	}
 	r.builtins["run_parallel_subagents"] = func(ctx context.Context, args map[string]any) string {
+		var tasks []SubagentTask
+
 		tasksRaw, ok := args["tasks"].([]interface{})
 		if !ok || len(tasksRaw) == 0 {
-			if target, _ := args["target"].(string); target != "" {
-				tasks := StandardReconTasks(target)
-				if r.subagents == nil {
-					r.subagents = NewSubagentManager(r.provider, r, 5)
+			target, _ := args["target"].(string)
+			if target == "" {
+				return "[Error] tasks list or target parameter required"
+			}
+			tasks = StandardReconTasks(target)
+		} else {
+			for i, tr := range tasksRaw {
+				tm, isMap := tr.(map[string]interface{})
+				if !isMap {
+					continue
 				}
-				results := r.subagents.ExecuteParallel(ctx, tasks, r.Emit)
-				return FormatResultsForLLM(results)
-			}
-			return "[Error] tasks list or target parameter required"
-		}
+				id, _ := tm["id"].(string)
+				if id == "" {
+					id = fmt.Sprintf("task_%d", i+1)
+				}
+				tName, _ := tm["name"].(string)
+				if tName == "" {
+					tName = id
+				}
+				tool, _ := tm["tool"].(string)
+				contextStr, _ := tm["context"].(string)
 
-		var tasks []SubagentTask
-		for i, tr := range tasksRaw {
-			tm, isMap := tr.(map[string]interface{})
-			if !isMap {
-				continue
-			}
-			id, _ := tm["id"].(string)
-			if id == "" {
-				id = fmt.Sprintf("task_%d", i+1)
-			}
-			tName, _ := tm["name"].(string)
-			if tName == "" {
-				tName = id
-			}
-			tool, _ := tm["tool"].(string)
-			contextStr, _ := tm["context"].(string)
+				tArgs, _ := tm["args"].(map[string]interface{})
+				if tArgs == nil {
+					tArgs = make(map[string]interface{})
+				}
 
-			tArgs, _ := tm["args"].(map[string]interface{})
-			if tArgs == nil {
-				tArgs = make(map[string]interface{})
-			}
-
-			var deps []string
-			if depsRaw, ok := tm["depends_on"].([]interface{}); ok {
-				for _, d := range depsRaw {
-					if ds, ok := d.(string); ok {
-						deps = append(deps, ds)
+				var deps []string
+				if depsRaw, ok := tm["depends_on"].([]interface{}); ok {
+					for _, d := range depsRaw {
+						if ds, ok := d.(string); ok {
+							deps = append(deps, ds)
+						}
 					}
 				}
+
+				tasks = append(tasks, SubagentTask{
+					ID:        id,
+					Name:      tName,
+					Tool:      tool,
+					Context:   contextStr,
+					Args:      tArgs,
+					DependsOn: deps,
+				})
 			}
 
-			tasks = append(tasks, SubagentTask{
-				ID:        id,
-				Name:      tName,
-				Tool:      tool,
-				Context:   contextStr,
-				Args:      tArgs,
-				DependsOn: deps,
-			})
-		}
-
-		if len(tasks) == 0 {
-			return "[Error] No valid tasks parsed"
+			if len(tasks) == 0 {
+				return "[Error] No valid tasks parsed"
+			}
 		}
 
 		if r.subagents == nil {
 			r.subagents = NewSubagentManager(r.provider, r, 5)
 		}
 
-		results := r.subagents.ExecuteParallel(ctx, tasks, r.Emit)
-		return FormatResultsForLLM(results)
+		cacheKey := ""
+		if encoded, err := json.Marshal(tasks); err == nil {
+			cacheKey = "parallel:" + string(encoded)
+		}
+		if cacheKey != "" {
+			if cached, ok := r.lookupRecentWithin(cacheKey, subagentDedupWindow); ok {
+				return "[Dedup] Same run_parallel_subagents batch already ran within the last 2m. Reusing prior result:\n" + cached
+			}
+		}
+
+		result := FormatResultsForLLM(r.subagents.ExecuteParallel(ctx, tasks, r.Emit))
+		if cacheKey != "" {
+			r.rememberCommand(cacheKey, result)
+		}
+		return result
 	}
 }
 

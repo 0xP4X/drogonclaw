@@ -268,11 +268,20 @@ func (m *Model) subagentFinish(ev agent.Event) {
 
 func subagentResultFailed(result string) bool {
 	low := strings.ToLower(result)
-	return strings.Contains(low, "[subagent error]") ||
+	if strings.Contains(low, "[subagent error]") ||
 		strings.Contains(low, "[sandbox error]") ||
 		strings.Contains(low, "[native error]") ||
 		strings.Contains(low, "exit status 127") ||
-		strings.Contains(low, "command not found")
+		strings.Contains(low, "command not found") {
+		return true
+	}
+	for _, line := range strings.Split(low, "\n") {
+		line = strings.TrimSpace(line)
+		if strings.HasPrefix(line, "[") && strings.Contains(line, " error]") {
+			return true
+		}
+	}
+	return false
 }
 
 func subagentStats(run *SubagentRun) string {
