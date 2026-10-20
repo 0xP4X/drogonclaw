@@ -330,7 +330,7 @@ func (m *Model) handleConfigSet(key, val string) (*Model, tea.Cmd) {
 			return m, nil
 		}
 		m.autopilot = enabled
-		m.orch.Autopilot = enabled
+		m.orch.SetAutopilot(enabled)
 		m.cfg.SetAutopilot(enabled)
 		state := "MANUAL"
 		if enabled {

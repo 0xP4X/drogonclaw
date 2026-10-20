@@ -118,9 +118,10 @@ type Model struct {
 
 	// todos is the live task list mirrored from the agent (todo_write tool or
 	// mission-plan seed). thinkingBuf accumulates reasoning deltas that are
-	// flushed into the transcript as a dim "Thinking" block.
-	todos       []agent.Todo
-	thinkingBuf string
+	// flushed into the transcript as a collapsible "Thinking" block.
+	todos          []agent.Todo
+	thinkingBuf    string
+	thinkingBlocks []*thinkingBlock
 
 	// Subagent task tracking (live entries driven by structured agent events).
 	subagents      []*SubagentRun
@@ -336,7 +337,7 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if msg.String() == "ctrl+a" {
 			// Toggle autopilot
 			m.autopilot = !m.autopilot
-			m.orch.Autopilot = m.autopilot
+			m.orch.SetAutopilot(m.autopilot)
 			state := "MANUAL"
 			if m.autopilot {
 				state = "AUTOPILOT"
@@ -437,6 +438,19 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 
 		if cmd, handled := m.handleSubagentKey(msg); handled {
 			return m, cmd
+		}
+
+		if m.pendingConfirm == "" && !m.showModelPicker && m.input.Value() == "" && len(m.hints) == 0 {
+			switch msg.String() {
+			case "+", "=":
+				if m.expandLatestThinking() {
+					return m, nil
+				}
+			case "-":
+				if m.collapseLatestThinking() {
+					return m, nil
+				}
+			}
 		}
 
 		if m.pendingConfirm != "" {
@@ -650,6 +664,9 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			var spinCmd tea.Cmd
 			m.spinner, spinCmd = m.spinner.Update(msg)
 			cmds = append(cmds, spinCmd)
+			if strings.TrimSpace(m.thinkingBuf) != "" {
+				m.updateViewportContent()
+			}
 		}
 
 	case AgentEventMsg:
@@ -1122,6 +1139,7 @@ func (m *Model) newSession() tea.Cmd {
 		m.subagentSel = 0
 		m.todos = nil
 		m.thinkingBuf = ""
+		m.thinkingBlocks = nil
 		m.invalidateWrapCache()
 		return nil
 	}

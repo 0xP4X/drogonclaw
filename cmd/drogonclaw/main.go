@@ -8,6 +8,7 @@ import (
 	"math/rand"
 	"os"
 	"os/exec"
+	"os/signal"
 	"strconv"
 	"strings"
 	"syscall"
@@ -165,7 +166,12 @@ func main() {
 			os.Exit(1)
 		}
 		fmt.Println("  [+] DrogonClaw running in Daemon mode. Listening via Telegram...")
-		select {}
+		sig := make(chan os.Signal, 1)
+		signal.Notify(sig, os.Interrupt, syscall.SIGTERM)
+		<-sig
+		tgGateway.Stop()
+		fmt.Println("  [+] Daemon stopped. Goodbye.")
+		os.Exit(0)
 	}
 
 	if opts.action == actionPrompt {

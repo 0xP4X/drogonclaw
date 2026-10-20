@@ -3,8 +3,11 @@ package gateway
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"log"
 	"regexp"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -31,7 +34,11 @@ const (
 	editDebounce  = 220 * time.Millisecond
 	typingBeat    = 4 * time.Second
 	clockBeat     = 3 * time.Second
+
+	telegramChunk = 4000
 )
+
+var errSessionBusy = errors.New("session busy")
 
 var (
 	secretScrub = regexp.MustCompile(`(?i)(api[_-]?key|token|secret|bearer|password|authorization|auth)["']?\s*[:=]\s*["']?([A-Za-z0-9._\-+/]{4,})`)
@@ -39,8 +46,21 @@ var (
 
 	argsKeyOrder = []string{"target", "url", "domain", "host", "ip", "ports", "path", "wordlist", "method"}
 
-	signalMarkers = []string{"found", "open", "vuln", "cve-", "credential", "exposed", "leaked", "200 ok", "banner", "misconfig", "shell", "unauthor"}
-	signalNegate  = []string{"error", "failed", "refused", "timeout", "no result", "no open", "not open", "no ports", "empty", "nothing", "not found", "is closed", "no vulnerabilit", "0 vulnerabilit", "not vulnerable", "no finding", "0 finding", "no issue", "0 issue", "no exploit", "0 exploit"}
+	signalMarkers = []string{
+		"found", "open", "vuln", "cve-", "credential", "exposed", "leaked", "200 ok",
+		"banner", "misconfig", "shell", "unauthor", "login successful", "access granted",
+		"injection", "xss", "directory listing", "default password", "valid credential",
+	}
+	signalNegate = []string{
+		"error", "failed", "refused", "timeout", "timed out", "no result", "no open", "not open",
+		"no ports", "0 ports", "no port ", "0 port ", "empty", "nothing", "not found", "no such",
+		"is closed", "closed", "no vulnerabilit", "0 vulnerabilit", "not vulnerable",
+		"no finding", "0 finding", "no issue", "0 issue", "no exploit", "0 exploit",
+		"no hosts", "0 hosts", "no host ", "0 host ", "unreachable", "denied", "blocked",
+		"forbidden", "not allowed", "not supported", "disabled", "invalid", "cannot",
+		"could not", "unable", "no cred", "0 cred", "no directory", "0 directory",
+		"not injectable", "no injection", "no xss",
+	}
 )
 
 type TelegramGateway struct {
@@ -57,19 +77,22 @@ type TelegramGateway struct {
 }
 
 func NewTelegramGateway(cfg *config.Manager, orch *agent.Orchestrator, graph *memory.Graph, opsecMgr *opsec.Manager, loot *memory.LootDB) (*TelegramGateway, error) {
-	token := cfg.GetString("TELEGRAM_TOKEN")
-	chatIDStr := cfg.GetString("TELEGRAM_CHAT_ID")
+	token := strings.TrimSpace(cfg.GetString("TELEGRAM_TOKEN"))
+	chatIDStr := strings.TrimSpace(cfg.GetString("TELEGRAM_CHAT_ID"))
 
 	if token == "" || chatIDStr == "" {
 		return nil, nil // Disabled
 	}
 
-	var chatID int64
-	_, _ = fmt.Sscanf(chatIDStr, "%d", &chatID)
+	chatID, err := strconv.ParseInt(chatIDStr, 10, 64)
+	if err != nil {
+		return nil, fmt.Errorf("invalid TELEGRAM_CHAT_ID %q: must be a numeric chat id", chatIDStr)
+	}
 
 	pref := tele.Settings{
-		Token:  token,
-		Poller: &tele.LongPoller{Timeout: 10 * time.Second},
+		Token:   token,
+		Poller:  &tele.LongPoller{Timeout: 10 * time.Second},
+		OnError: func(err error, _ tele.Context) { log.Printf("[telegram] handler error: %v", err) },
 	}
 
 	b, err := tele.NewBot(pref)
@@ -91,7 +114,7 @@ func NewTelegramGateway(cfg *config.Manager, orch *agent.Orchestrator, graph *me
 	// orchestrator already accepting long-running low-risk tools so a mission
 	// does not stall on a ⏸ prompt in an unattended chat.
 	if cfg.GetAutopilot() {
-		orch.Autopilot = true
+		orch.SetAutopilot(true)
 	}
 
 	tg.setupHandlers()
@@ -99,7 +122,16 @@ func NewTelegramGateway(cfg *config.Manager, orch *agent.Orchestrator, graph *me
 }
 
 func (tg *TelegramGateway) Start() {
-	go tg.bot.Start()
+	go func() {
+		tg.bot.Start()
+		log.Printf("[telegram] bot stopped")
+	}()
+}
+
+// Stop gracefully shuts the poller down so daemon shutdown does not leave a
+// long-poll request hanging.
+func (tg *TelegramGateway) Stop() {
+	tg.bot.Stop()
 }
 
 func (tg *TelegramGateway) setupHandlers() {
@@ -118,11 +150,12 @@ func (tg *TelegramGateway) setupHandlers() {
 		}
 
 		if core.GlobalHitL.HasPending() {
-			core.GlobalHitL.Resolve(text)
-			if s := tg.activeSession(); s != nil {
+			s := tg.activeSession()
+			if s != nil && !s.isFinished() {
+				core.GlobalHitL.Resolve(text)
 				s.cleared()
+				return c.Send("✅ Approval received. Resuming execution.")
 			}
-			return c.Send("✅ Approval received. Resuming execution.")
 		}
 
 		if s := tg.activeSession(); s != nil && !s.isFinished() {
@@ -136,25 +169,23 @@ func (tg *TelegramGateway) setupHandlers() {
 		if c.Chat().ID != tg.chatID {
 			return nil
 		}
+		s := tg.activeSession()
+		if s == nil || s.isFinished() || !s.ownsMessage(c.Message()) {
+			return c.Respond(&tele.CallbackResponse{Text: "This mission is no longer active."})
+		}
 		switch c.Data() {
 		case cbApprove:
 			core.GlobalHitL.Resolve("y")
-			if s := tg.activeSession(); s != nil {
-				s.cleared()
-			}
+			s.cleared()
 			return c.Respond(&tele.CallbackResponse{Text: "Approved — resuming."})
 		case cbSkip:
 			core.GlobalHitL.Resolve("n")
-			if s := tg.activeSession(); s != nil {
-				s.cleared()
-			}
+			s.cleared()
 			return c.Respond(&tele.CallbackResponse{Text: "Skipped — continuing without it."})
 		case cbCancel:
-			if s := tg.activeSession(); s != nil {
-				_ = c.Respond(&tele.CallbackResponse{Text: "Sending cancel signal…"})
-				s.requestCancel()
-				return nil
-			}
+			_ = c.Respond(&tele.CallbackResponse{Text: "Sending cancel signal…"})
+			s.requestCancel()
+			return nil
 		}
 		return c.Respond()
 	})
@@ -168,7 +199,7 @@ func (tg *TelegramGateway) activeSession() *missionSession {
 
 func (tg *TelegramGateway) handleCommand(c tele.Context, text string) error {
 	parts := strings.Fields(text)
-	cmd := parts[0]
+	cmd := strings.SplitN(parts[0], "@", 2)[0]
 
 	switch cmd {
 	case "/report":
@@ -257,12 +288,12 @@ func (tg *TelegramGateway) sendFindings(c tele.Context) error {
 func (tg *TelegramGateway) sendAutopilot(c tele.Context, parts []string) error {
 	want, set := parseAutopilotArg(parts)
 	if set {
-		tg.orch.Autopilot = want
+		tg.orch.SetAutopilot(want)
 		if tg.cfg != nil {
 			tg.cfg.SetAutopilot(want)
 		}
 	}
-	state := tg.orch.Autopilot
+	state := tg.orch.AutopilotEnabled()
 	var hint string
 	if state {
 		hint = "Long-running low-risk tools auto-accept — the agent will not pause for ⏸ approvals."
@@ -302,7 +333,7 @@ func (tg *TelegramGateway) dashboardHTML() string {
 		}
 	}
 	autopilot := "off"
-	if tg.orch.Autopilot {
+	if tg.orch.AutopilotEnabled() {
 		autopilot = "on"
 	}
 	b.WriteString("⚡ Autopilot: " + autopilot + "\n\n")
@@ -313,13 +344,18 @@ func (tg *TelegramGateway) dashboardHTML() string {
 func (tg *TelegramGateway) executeMission(c tele.Context, mission string) error {
 	s, err := tg.beginSession(c, "mission", mission, 30*time.Minute)
 	if err != nil {
-		return c.Send("⏳ A mission is already in progress — send /status to peek or /cancel to stop it.")
+		if errors.Is(err, errSessionBusy) {
+			return c.Send("⏳ A mission is already in progress — send /status to peek or /cancel to stop it.")
+		}
+		return c.Send("❌ Could not start the mission: " + err.Error())
 	}
 
 	events := make(chan agent.Event, 64)
 	go func() {
 		defer s.cancel()
-		_ = tg.orch.Execute(s.ctx, mission, events)
+		if err := tg.orch.Execute(s.ctx, mission, events); err != nil && !s.isCancelled() {
+			s.noteRunError(err)
+		}
 	}()
 
 	for ev := range events {
@@ -333,7 +369,10 @@ func (tg *TelegramGateway) executeMission(c tele.Context, mission string) error 
 func (tg *TelegramGateway) executeSwarm(c tele.Context, mission string) error {
 	s, err := tg.beginSession(c, "swarm", mission, 30*time.Minute)
 	if err != nil {
-		return c.Send("⏳ A mission is already in progress — send /status to peek or /cancel to stop it.")
+		if errors.Is(err, errSessionBusy) {
+			return c.Send("⏳ A mission is already in progress — send /status to peek or /cancel to stop it.")
+		}
+		return c.Send("❌ Could not start the swarm: " + err.Error())
 	}
 
 	events := make(chan agent.Event, 64)
@@ -358,6 +397,9 @@ func (tg *TelegramGateway) executeSwarm(c tele.Context, mission string) error {
 }
 
 func (tg *TelegramGateway) finalize(s *missionSession) {
+	if core.GlobalHitL.HasPending() {
+		core.GlobalHitL.Resolve("CANCELLED")
+	}
 	if s.isCancelled() {
 		tg.paint(s)
 		tg.teardown(s)
@@ -370,21 +412,49 @@ func (tg *TelegramGateway) finalize(s *missionSession) {
 }
 
 func (tg *TelegramGateway) deliverFinal(s *missionSession) {
-	text := s.finalBody()
 	chat := &tele.Chat{ID: s.chatID}
+	header := "✅ <b>Mission complete.</b>  " + footerLine(s)
+	text := scrubText(s.finalText())
 	if text == "" {
-		_, _ = tg.bot.Send(chat, "✅ Mission complete — no further output.")
+		tg.sendLogged(chat, header+"\n\n<i>No further output.</i>", tele.ModeHTML)
 		return
 	}
-	tg.chunkSend(chat, text, tele.ModeHTML)
+	// Telegram parses HTML per message; a long body cannot be escaped and then
+	// split blindly (entities would tear), so short missions go as one HTML
+	// message and long ones send the header separately plus plain-text chunks.
+	if combined := header + "\n\n" + htmlEscape(text); utf8.RuneCountInString(combined) <= telegramChunk {
+		if err := tg.sendLogged(chat, combined, tele.ModeHTML); err == nil {
+			return
+		}
+	}
+	tg.sendLogged(chat, header, tele.ModeHTML)
+	for _, chunk := range chunkText(text, telegramChunk) {
+		tg.sendLogged(chat, chunk, "")
+	}
+}
+
+func (tg *TelegramGateway) sendLogged(chat *tele.Chat, text string, parseMode string) error {
+	if strings.TrimSpace(text) == "" {
+		return nil
+	}
+	var err error
+	if parseMode == "" {
+		_, err = tg.bot.Send(chat, text)
+	} else {
+		_, err = tg.bot.Send(chat, text, parseMode)
+	}
+	if err != nil {
+		log.Printf("[telegram] send failed: %v", err)
+	}
+	return err
 }
 
 func (tg *TelegramGateway) beginSession(c tele.Context, kind, objective string, timeout time.Duration) (*missionSession, error) {
 	tg.mu.Lock()
 	defer tg.mu.Unlock()
 
-	if tg.session != nil && !tg.session.isFinished() {
-		return nil, fmt.Errorf("session busy")
+	if tg.session != nil {
+		return nil, errSessionBusy
 	}
 
 	ctx, cancel := context.WithTimeout(context.Background(), timeout)
@@ -414,6 +484,9 @@ func (tg *TelegramGateway) beginSession(c tele.Context, kind, objective string, 
 }
 
 func (tg *TelegramGateway) teardown(s *missionSession) {
+	if s.cancel != nil {
+		s.cancel()
+	}
 	tg.mu.Lock()
 	if tg.session == s {
 		tg.session = nil
@@ -441,15 +514,74 @@ func (tg *TelegramGateway) painter(s *missionSession) {
 	}
 }
 
+type editDisposition int
+
+const (
+	editRetry editDisposition = iota
+	editBenign
+	editCollapse
+)
+
+// classifyEditError decides how to react to a failed panel edit. Only errors
+// that mean the panel message itself is unusable collapse it; transient errors
+// (not-modified, flood control, network) keep the panel alive.
+func classifyEditError(err error) editDisposition {
+	if err == nil {
+		return editRetry
+	}
+	if errors.Is(err, tele.ErrMessageNotModified) || errors.Is(err, tele.ErrSameMessageContent) {
+		return editBenign
+	}
+	var flood tele.FloodError
+	if errors.As(err, &flood) {
+		return editBenign
+	}
+	desc := strings.ToLower(err.Error())
+	switch {
+	case strings.Contains(desc, "message is not modified"):
+		return editBenign
+	case strings.Contains(desc, "message to edit not found"),
+		strings.Contains(desc, "message can't be edited"),
+		strings.Contains(desc, "chat not found"),
+		strings.Contains(desc, "bot was blocked"),
+		strings.Contains(desc, "not enough rights"):
+		return editCollapse
+	}
+	return editRetry
+}
+
 func (tg *TelegramGateway) paint(s *missionSession) {
-	body, markup := s.render()
-	if body == "" || s.panel == nil {
+	s.editMu.Lock()
+	defer s.editMu.Unlock()
+
+	s.mu.Lock()
+	panel := s.panel
+	skip := s.collapsed || time.Now().Before(s.editNotBefore)
+	s.mu.Unlock()
+	if panel == nil || skip {
 		return
 	}
-	if _, err := tg.bot.Edit(s.panel, body, tele.ModeHTML, markup); err != nil {
-		s.mu.Lock()
-		tg.collapse(s)
-		s.mu.Unlock()
+
+	body, markup := s.render()
+	if body == "" {
+		return
+	}
+	if _, err := tg.bot.Edit(panel, body, tele.ModeHTML, markup); err != nil {
+		switch classifyEditError(err) {
+		case editCollapse:
+			s.mu.Lock()
+			tg.collapse(s)
+			s.mu.Unlock()
+			log.Printf("[telegram] mission panel closed: %v", err)
+		case editBenign:
+			var flood tele.FloodError
+			if errors.As(err, &flood) && flood.RetryAfter > 0 {
+				backoff := time.Duration(flood.RetryAfter) * time.Second
+				s.mu.Lock()
+				s.editNotBefore = time.Now().Add(backoff)
+				s.mu.Unlock()
+			}
+		}
 	}
 }
 
@@ -493,27 +625,29 @@ func (tg *TelegramGateway) clockLoop(s *missionSession) {
 	}
 }
 
-func (tg *TelegramGateway) chunkSend(chat *tele.Chat, text string, parseMode string) {
-	for _, chunk := range chunkText(text, 4000) {
-		_, _ = tg.bot.Send(chat, chunk, parseMode)
-	}
-}
-
 // chunkText splits text into rune-aligned chunks of at most size runes so
-// multi-byte characters are never torn apart mid-sequence.
+// multi-byte characters are never torn apart mid-sequence, preferring a
+// newline boundary so messages read naturally.
 func chunkText(text string, size int) []string {
 	text = strings.TrimLeft(text, "\n")
 	if text == "" {
 		return nil
 	}
-	if utf8.RuneCountInString(text) <= size {
+	if size <= 0 || utf8.RuneCountInString(text) <= size {
 		return []string{text}
 	}
 	runes := []rune(text)
 	var chunks []string
 	for len(runes) > size {
-		chunks = append(chunks, string(runes[:size]))
-		runes = runes[size:]
+		cut := size
+		for i := size - 1; i > size/2; i-- {
+			if runes[i] == '\n' {
+				cut = i + 1
+				break
+			}
+		}
+		chunks = append(chunks, string(runes[:cut]))
+		runes = runes[cut:]
 	}
 	if len(runes) > 0 {
 		chunks = append(chunks, string(runes))
@@ -532,6 +666,9 @@ type missionSession struct {
 
 	pump  chan struct{}
 	panel *tele.Message
+
+	editMu        sync.Mutex
+	editNotBefore time.Time
 
 	mu        sync.Mutex
 	objective string
@@ -557,6 +694,15 @@ func (s *missionSession) wake() {
 	case s.pump <- struct{}{}:
 	default:
 	}
+}
+
+func (s *missionSession) ownsMessage(msg *tele.Message) bool {
+	if msg == nil {
+		return false
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.panel != nil && msg.ID == s.panel.ID
 }
 
 func (s *missionSession) isFinished() bool {
@@ -603,9 +749,24 @@ func (s *missionSession) requestCancel() {
 	}
 	s.cancelled = true
 	s.mu.Unlock()
+	if core.GlobalHitL.HasPending() {
+		core.GlobalHitL.Resolve("CANCELLED")
+	}
 	if s.cancel != nil {
 		s.cancel()
 	}
+	s.wake()
+}
+
+func (s *missionSession) noteRunError(err error) {
+	if err == nil {
+		return
+	}
+	s.mu.Lock()
+	if s.errLine == "" && s.final == "" {
+		s.errLine = scrubText(err.Error())
+	}
+	s.mu.Unlock()
 	s.wake()
 }
 
@@ -624,6 +785,8 @@ func (s *missionSession) apply(ev agent.Event) {
 		if ev.Content != "" {
 			s.applyStatus(ev)
 		}
+	case agent.EvApproval:
+		s.applyApproval(ev)
 	case agent.EvError:
 		s.applyError(ev)
 	case agent.EvToken:
@@ -662,7 +825,19 @@ func (s *missionSession) applyToolDone(ev agent.Event) {
 	if isSignal(ev.Result) {
 		s.signals++
 	}
-	s.pushLine("✅ " + toolLabel(ev.Tool) + friendly(scrubText(ev.Result)))
+	if ev.Tool != "todo_write" {
+		s.pushLine("✅ " + toolLabel(ev.Tool) + friendly(scrubText(ev.Result)))
+	}
+}
+
+func (s *missionSession) applyApproval(ev agent.Event) {
+	s.awaiting = true
+	if ev.Tool != "" {
+		s.awaitNote = toolLabel(ev.Tool)
+		if ev.Content != "" {
+			s.awaitNote += " — estimated " + ev.Content
+		}
+	}
 }
 
 func (s *missionSession) applyStatus(ev agent.Event) {
@@ -685,12 +860,12 @@ func (s *missionSession) applyError(ev agent.Event) {
 }
 
 func (s *missionSession) applyToken(ev agent.Event) {
-	s.streaming.WriteString(scrubText(ev.Content))
+	s.streaming.WriteString(ev.Content)
 	s.trimStream()
 }
 
 func (s *missionSession) applyDone(ev agent.Event) {
-	s.final = ev.Content
+	s.final = scrubText(ev.Content)
 }
 
 func (s *missionSession) pushLine(line string) {
@@ -711,6 +886,12 @@ func (s *missionSession) trimStream() {
 	tail := string([]rune(s.streaming.String())[len([]rune(s.streaming.String()))-streamCap/2:])
 	s.streaming.Reset()
 	s.streaming.WriteString("[…streaming…] " + tail)
+}
+
+func (s *missionSession) finalText() string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return strings.TrimSpace(s.final)
 }
 
 func (s *missionSession) finalBody() string {
@@ -790,7 +971,7 @@ func (s *missionSession) streamingHTML() string {
 	var b strings.Builder
 	b.WriteString(s.headerHTML("⚡"))
 	b.WriteString("\n\n")
-	b.WriteString(htmlEscape(truncate(s.streaming.String(), 900)))
+	b.WriteString(htmlEscape(truncate(scrubText(s.streaming.String()), 900)))
 	b.WriteString("\n\n")
 	b.WriteString(footerLine(s))
 	return b.String()
