@@ -213,9 +213,6 @@ func (m *Model) handleAgentEvent(ev agent.Event) []tea.Cmd {
 			m.lastFindingsIdx += len(sessionFindings)
 		}
 
-		// Subtle turn-end divider for visual clarity
-		m.appendLine(DividerStyle.Render("  " + strings.Repeat("·", 56)))
-
 		cmds = append(cmds, textarea.Blink)
 		m.updateViewportContent()
 		m.processQueue(&cmds)

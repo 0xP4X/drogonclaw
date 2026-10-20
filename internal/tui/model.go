@@ -113,8 +113,14 @@ type Model struct {
 
 	// mouseClicks mirrors whether the terminal is reporting mouse events to us.
 	// Default false (opencode-style) so native drag-select copy works; F8 or
-	// /mouse enables click/wheel interaction.
+	// /mouse enables in-TUI clicks, wheel, Thought toggling, and drag-select copy.
 	mouseClicks bool
+
+	selActive bool
+	selMoved  bool
+	selAnchor int
+	selLo     int
+	selHi     int
 
 	// todos is the live task list mirrored from the agent (todo_write tool or
 	// mission-plan seed). thinkingBuf accumulates reasoning deltas that are
@@ -651,6 +657,9 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if m.handleModelPickerMouse(msg) {
 			return m, nil
 		}
+		if m.handleViewportMouse(msg) {
+			return m, nil
+		}
 		if m.handleSubagentMouse(msg) {
 			return m, nil
 		}
@@ -768,7 +777,7 @@ func (m *Model) handleInput(raw string) (*Model, tea.Cmd) {
 		sid = sid[:18]
 	}
 
-	promptLine := PromptGlyphStyle.Render("❯ ") + PromptUserStyle.Render(raw)
+	promptLine := PromptGlyphStyle.Render("❯") + PromptUserStyle.Render(raw)
 	_ = opName
 	_ = agName
 	// Add a blank line before the prompt for turn separation (skip for very first line)
@@ -1166,7 +1175,7 @@ func (m *Model) runSlashCommandByName(name string) tea.Cmd {
 func (m *Model) toggleMouseClicks() (*Model, tea.Cmd) {
 	m.mouseClicks = !m.mouseClicks
 	if m.mouseClicks {
-		m.appendLine(InfoStyle.Render("  [🖱] Mouse capture ON — clicks and wheel active; hold Shift while dragging to select text."))
+		m.appendLine(InfoStyle.Render("  [🖱] Mouse capture ON — click Thought to toggle, drag output to select & copy; Shift+drag selects natively."))
 		return m, tea.EnableMouseCellMotion
 	}
 	m.appendLine(InfoStyle.Render("  [✋] Mouse capture OFF — drag to select & copy with your terminal. Press F8 to re-enable clicks."))
