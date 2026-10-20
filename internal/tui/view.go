@@ -267,37 +267,72 @@ func (m *Model) renderThinkingBody(text string) []string {
 
 func (m *Model) expandLatestThinking() bool {
 	for i := len(m.thinkingBlocks) - 1; i >= 0; i-- {
-		b := m.thinkingBlocks[i]
-		if !b.collapsed {
+		if !m.thinkingBlocks[i].collapsed {
 			continue
 		}
-		replacement := make([]string, 0, len(b.body)+1)
-		replacement = append(replacement, m.thinkingHeader(false))
-		replacement = append(replacement, b.body...)
-		oldEnd := b.end
-		m.replaceLineRange(b.start, b.end, replacement)
-		b.end = b.start + len(replacement)
-		b.collapsed = false
-		m.shiftThinkingBlocks(oldEnd, len(replacement)-(oldEnd-b.start))
-		m.afterThinkingToggle()
+		m.expandThinkingBlock(i)
 		return true
 	}
 	return false
 }
 
+func (m *Model) expandThinkingBlock(i int) {
+	if i < 0 || i >= len(m.thinkingBlocks) {
+		return
+	}
+	b := m.thinkingBlocks[i]
+	if !b.collapsed {
+		return
+	}
+	replacement := make([]string, 0, len(b.body)+1)
+	replacement = append(replacement, m.thinkingHeader(false))
+	replacement = append(replacement, b.body...)
+	oldEnd := b.end
+	m.replaceLineRange(b.start, b.end, replacement)
+	b.end = b.start + len(replacement)
+	b.collapsed = false
+	m.shiftThinkingBlocks(oldEnd, len(replacement)-(oldEnd-b.start))
+	m.afterThinkingToggle()
+}
+
 func (m *Model) collapseLatestThinking() bool {
 	for i := len(m.thinkingBlocks) - 1; i >= 0; i-- {
-		b := m.thinkingBlocks[i]
-		if b.collapsed {
+		if m.thinkingBlocks[i].collapsed {
 			continue
 		}
-		removed := b.end - b.start
-		oldEnd := b.end
-		m.replaceLineRange(b.start, b.end, []string{m.thinkingHeader(true)})
-		b.end = b.start + 1
-		b.collapsed = true
-		m.shiftThinkingBlocks(oldEnd, 1-removed)
-		m.afterThinkingToggle()
+		m.collapseThinkingBlock(i)
+		return true
+	}
+	return false
+}
+
+func (m *Model) collapseThinkingBlock(i int) {
+	if i < 0 || i >= len(m.thinkingBlocks) {
+		return
+	}
+	b := m.thinkingBlocks[i]
+	if b.collapsed {
+		return
+	}
+	removed := b.end - b.start
+	oldEnd := b.end
+	m.replaceLineRange(b.start, b.end, []string{m.thinkingHeader(true)})
+	b.end = b.start + 1
+	b.collapsed = true
+	m.shiftThinkingBlocks(oldEnd, 1-removed)
+	m.afterThinkingToggle()
+}
+
+func (m *Model) toggleThinkingBlockAtLine(line int) bool {
+	for i, b := range m.thinkingBlocks {
+		if b.start != line {
+			continue
+		}
+		if b.collapsed {
+			m.expandThinkingBlock(i)
+		} else {
+			m.collapseThinkingBlock(i)
+		}
 		return true
 	}
 	return false
@@ -952,6 +987,8 @@ func (m *Model) updateViewportContent() {
 		base += "\n" + m.activeThinkingLine()
 	}
 
+	base = m.applySelectionHighlight(base)
+
 	m.viewport.Width = vpWidth
 	m.viewport.Height = vpHeight
 	m.viewport.SetContent(base)
@@ -985,6 +1022,8 @@ func (m *Model) updateViewportWithLayout(layout tuiLayout) {
 			base += "\n" + m.renderAgentResponseString(m.currentResponse)
 		}
 	}
+
+	base = m.applySelectionHighlight(base)
 
 	m.viewport.Width = vpWidth
 	m.viewport.Height = vpHeight
@@ -1046,6 +1085,12 @@ func (m Model) renderAgentResponseString(content string) string {
 	lines := strings.Split(rendered, "\n")
 	for len(lines) > 0 && lines[len(lines)-1] == "" {
 		lines = lines[:len(lines)-1]
+	}
+	for i, line := range lines {
+		if strings.Contains(line, "\x1b[4") {
+			continue
+		}
+		lines[i] = strings.TrimRight(line, " ")
 	}
 
 	var processed []string
