@@ -84,13 +84,7 @@ go mod tidy
 go build -o drogonclaw ./cmd/drogonclaw/
 ```
 
-### Install (From npm)
-
-```bash
-npm install -g drogonclaw
-drogonclaw setup
-drogonclaw
-```
+DrogonClaw is distributed only through GitHub — there is no npm or package-manager release.
 
 ### Configure
 
