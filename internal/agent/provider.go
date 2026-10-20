@@ -2,6 +2,7 @@ package agent
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net"
@@ -15,14 +16,16 @@ import (
 	"github.com/0xP4X/drogonclaw-go/internal/opsec"
 	"github.com/openai/openai-go"
 	"github.com/openai/openai-go/option"
+	"github.com/openai/openai-go/packages/respjson"
 )
 
 // Provider wraps the OpenAI-compatible client for all LLM providers.
 type Provider struct {
-	client    *openai.Client
-	model     string
-	fastModel string
-	onUsage   func(model string, prompt, completion int64)
+	client       *openai.Client
+	model        string
+	fastModel    string
+	fastExplicit bool
+	onUsage      func(model string, prompt, completion int64)
 }
 
 var providerXMLTagRegex = regexp.MustCompile(`(?s)<environment_details>.*?</environment_details>|<[^>]+>`)
@@ -31,9 +34,63 @@ func stripProviderXMLTags(s string) string {
 	return providerXMLTagRegex.ReplaceAllString(s, "")
 }
 
+// inlineThinkingRegex captures reasoning that models emit inside content tags
+// instead of a dedicated reasoning field (DeepSeek/QwQ style).
+var inlineThinkingRegex = regexp.MustCompile(`(?s)<(?:thinking|reasoning)>(.*?)</(?:thinking|reasoning)>`)
+
+// extractInlineReasoning splits <thinking>/<reasoning> blocks out of content so
+// they can be displayed as a thinking block instead of being discarded by the
+// tag stripper.
+func extractInlineReasoning(content string) (cleaned, reasoning string) {
+	matches := inlineThinkingRegex.FindAllStringSubmatch(content, -1)
+	if len(matches) == 0 {
+		return content, ""
+	}
+	parts := make([]string, 0, len(matches))
+	for _, m := range matches {
+		if s := strings.TrimSpace(m[1]); s != "" {
+			parts = append(parts, s)
+		}
+	}
+	cleaned = inlineThinkingRegex.ReplaceAllString(content, "")
+	return cleaned, strings.Join(parts, "\n\n")
+}
+
+// reasoningFromExtra reads provider-specific reasoning fields the OpenAI SDK
+// does not type (reasoning_content on NVIDIA NIM / DeepSeek / OpenRouter,
+// reasoning on some gateways). Untyped extras carry Valid()==false but a
+// populated Raw(), so only Raw is consulted.
+func reasoningFromExtra(fields map[string]respjson.Field) string {
+	for _, key := range []string{"reasoning_content", "reasoning"} {
+		f, ok := fields[key]
+		if !ok {
+			continue
+		}
+		raw := strings.TrimSpace(f.Raw())
+		if raw == "" || raw == "null" {
+			continue
+		}
+		var s string
+		if json.Unmarshal([]byte(raw), &s) == nil {
+			if strings.TrimSpace(s) != "" {
+				return s
+			}
+			continue
+		}
+		return strings.Trim(raw, `"`)
+	}
+	return ""
+}
+
 // NewProvider constructs the LLM client, pointing to the correct provider base URL.
 func NewProvider(cfg *config.Manager) *Provider {
-	p := &Provider{model: cfg.GetModel(), fastModel: cfg.GetFastModel()}
+	primary := cfg.GetModel()
+	fast := cfg.GetFastModel()
+	p := &Provider{
+		model:        primary,
+		fastModel:    fast,
+		fastExplicit: fast != "" && fast != primary,
+	}
 
 	opts := []option.RequestOption{
 		option.WithAPIKey(cfg.GetAPIKey()),
@@ -65,6 +122,41 @@ func (p *Provider) GetModel() string {
 	return p.model
 }
 
+// SetModel hot-swaps the active model mid-session (e.g. via /models). When no
+// distinct fast/cheap tier was configured, the fast tier follows the primary
+// model instead of staying pinned to the previously active one.
+func (p *Provider) SetModel(model string) {
+	m := strings.TrimSpace(model)
+	if m == "" {
+		return
+	}
+	p.model = m
+	if !p.fastExplicit {
+		p.fastModel = m
+	}
+}
+
+// ListModels fetches available model IDs from the provider's /models endpoint.
+// Falls back to a local static list when the endpoint is unavailable.
+func (p *Provider) ListModels(ctx context.Context) ([]string, error) {
+	cctx, cancel := context.WithTimeout(ctx, 12*time.Second)
+	defer cancel()
+	page, err := p.client.Models.List(cctx)
+	if err != nil {
+		return nil, err
+	}
+	var ids []string
+	for _, m := range page.Data {
+		if id := strings.TrimSpace(m.ID); id != "" {
+			ids = append(ids, id)
+		}
+	}
+	if len(ids) == 0 {
+		return nil, fmt.Errorf("no models returned")
+	}
+	return ids, nil
+}
+
 func (p *Provider) recordUsage(model string, prompt, completion int64) {
 	if p.onUsage != nil {
 		p.onUsage(model, prompt, completion)
@@ -75,6 +167,8 @@ func (p *Provider) recordUsage(model string, prompt, completion int64) {
 type CompletionResponse struct {
 	Message   openai.ChatCompletionMessage
 	ToolCalls []openai.ChatCompletionMessageToolCall
+	// Reasoning carries model thinking text when the provider exposes it.
+	Reasoning string
 }
 
 // Complete sends messages to the LLM and returns the response.
@@ -109,12 +203,22 @@ func (p *Provider) complete(ctx context.Context, model string, messages []openai
 
 		resp, err := p.client.Chat.Completions.New(ctx, params)
 		if err == nil {
+			MarkModelAvailable(model)
 			if len(resp.Choices) == 0 {
 				return nil, fmt.Errorf("LLM returned no choices")
 			}
 			choice := resp.Choices[0]
+			reasoning := reasoningFromExtra(choice.Message.JSON.ExtraFields)
 			if choice.Message.Content != "" {
-				choice.Message.Content = stripProviderXMLTags(choice.Message.Content)
+				cleaned, inline := extractInlineReasoning(choice.Message.Content)
+				if inline != "" {
+					if reasoning != "" {
+						reasoning += "\n\n" + inline
+					} else {
+						reasoning = inline
+					}
+				}
+				choice.Message.Content = stripProviderXMLTags(cleaned)
 			}
 			if resp.Usage.TotalTokens > 0 {
 				p.recordUsage(model, resp.Usage.PromptTokens, resp.Usage.CompletionTokens)
@@ -122,6 +226,7 @@ func (p *Provider) complete(ctx context.Context, model string, messages []openai
 			return &CompletionResponse{
 				Message:   choice.Message,
 				ToolCalls: choice.Message.ToolCalls,
+				Reasoning: reasoning,
 			}, nil
 		}
 
@@ -129,13 +234,13 @@ func (p *Provider) complete(ctx context.Context, model string, messages []openai
 		if !isRetryableLLMError(err) || attempt == 2 {
 			break
 		}
-		if err := sleepWithContext(ctx, retryBackoff(attempt)); err != nil {
+		if err := sleepWithContext(ctx, retryBackoffForErr(attempt, err)); err != nil {
 			return nil, err
 		}
 	}
 
-	if lastErr != nil && strings.Contains(strings.ToLower(lastErr.Error()), "404") {
-		return nil, fmt.Errorf("LLM completion failed after retries: %w — check AI_PROVIDER/AI_MODEL via /setup or /config (current model: %s)", lastErr, p.model)
+	if lastErr != nil {
+		return nil, classifyLLMError(model, lastErr)
 	}
 	return nil, fmt.Errorf("LLM completion failed after retries: %w", lastErr)
 }
@@ -150,7 +255,9 @@ func (p *Provider) CompleteText(ctx context.Context, messages []openai.ChatCompl
 }
 
 // StreamFinal streams the final text response (no tools) token by token.
-func (p *Provider) StreamFinal(ctx context.Context, messages []openai.ChatCompletionMessageParamUnion, onToken func(string)) (string, error) {
+// onReasoning, when non-nil, receives incremental reasoning deltas from
+// providers that stream them (e.g. reasoning_content).
+func (p *Provider) StreamFinal(ctx context.Context, messages []openai.ChatCompletionMessageParamUnion, onToken func(string), onReasoning func(string)) (string, error) {
 	var lastErr error
 	for attempt := 0; attempt < 3; attempt++ {
 		stream := p.client.Chat.Completions.NewStreaming(ctx, openai.ChatCompletionNewParams{
@@ -162,9 +269,12 @@ func (p *Provider) StreamFinal(ctx context.Context, messages []openai.ChatComple
 		for stream.Next() {
 			chunk := stream.Current()
 			if len(chunk.Choices) > 0 {
-				delta := chunk.Choices[0].Delta.Content
-				if delta != "" {
-					clean := stripProviderXMLTags(delta)
+				delta := chunk.Choices[0].Delta
+				if r := reasoningFromExtra(delta.JSON.ExtraFields); r != "" && onReasoning != nil {
+					onReasoning(r)
+				}
+				if delta.Content != "" {
+					clean := stripProviderXMLTags(delta.Content)
 					sb.WriteString(clean)
 					onToken(clean)
 				}
@@ -173,19 +283,20 @@ func (p *Provider) StreamFinal(ctx context.Context, messages []openai.ChatComple
 		if err := stream.Err(); err != nil {
 			lastErr = err
 			if !isRetryableLLMError(err) || attempt == 2 || sb.Len() > 0 {
-				return sb.String(), fmt.Errorf("stream error: %w", err)
+				return sb.String(), fmt.Errorf("stream error: %w", classifyLLMError(p.model, err))
 			}
-			if err := sleepWithContext(ctx, retryBackoff(attempt)); err != nil {
+			if err := sleepWithContext(ctx, retryBackoffForErr(attempt, err)); err != nil {
 				return sb.String(), err
 			}
 			continue
 		}
+		MarkModelAvailable(p.model)
 		if last := stream.Current(); last.Usage.TotalTokens > 0 {
 			p.recordUsage(p.model, last.Usage.PromptTokens, last.Usage.CompletionTokens)
 		}
 		return sb.String(), nil
 	}
-	return "", fmt.Errorf("stream error after retries: %w", lastErr)
+	return "", fmt.Errorf("stream error after retries: %w", classifyLLMError(p.model, lastErr))
 }
 
 // Ping tests connectivity to the LLM provider.
@@ -202,7 +313,7 @@ func (p *Provider) Ping(ctx context.Context) error {
 			},
 			MaxTokens: openai.Int(1),
 		})
-		return fallbackErr
+		return classifyLLMError(p.model, fallbackErr)
 	}
 	return nil
 }

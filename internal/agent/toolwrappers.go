@@ -12,14 +12,12 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"os"
-	"os/exec"
-	"path/filepath"
 	"strings"
 
 	"github.com/0xP4X/drogonclaw-go/internal/c2"
 	"github.com/0xP4X/drogonclaw-go/internal/cloud"
 	"github.com/0xP4X/drogonclaw-go/internal/mitre"
+	"github.com/0xP4X/drogonclaw-go/internal/sandbox"
 	"github.com/0xP4X/drogonclaw-go/internal/shellutil"
 	"github.com/openai/openai-go"
 )
@@ -29,41 +27,46 @@ import (
 // not understand projectdiscovery flags (e.g. -silent, -tech-detect) and fails
 // with cryptic "No such option" errors. We therefore probe candidates and
 // verify the binary is actually projectdiscovery's.
-func resolveHttpx() (string, error) {
-	home, _ := os.UserHomeDir()
-	candidates := []string{
-		"httpx",
-		"httpx-toolkit",
-		filepath.Join(home, "go", "bin", "httpx"),
-		filepath.Join(home, "go", "bin", "httpx-toolkit"),
-		"/usr/local/bin/httpx",
-		"/usr/local/bin/httpx-toolkit",
-		"/usr/bin/httpx-toolkit",
-		"/opt/pdtm/bin/httpx",
+func resolveHttpx(ctx context.Context, sb *sandbox.Docker) (string, error) {
+	if sb == nil {
+		return "", fmt.Errorf("no sandbox configured; httpx runs inside the sandbox")
 	}
-	for _, c := range candidates {
-		path, err := exec.LookPath(c)
-		if err != nil {
-			continue
-		}
-		out, err := exec.Command(path, "-version").CombinedOutput()
-		if err == nil && (strings.Contains(string(out), "projectdiscovery") || strings.Contains(string(out), "Current Version")) {
-			return path, nil
+	probe := `for c in httpx httpx-toolkit /root/go/bin/httpx /root/go/bin/httpx-toolkit /usr/local/bin/httpx /usr/local/bin/httpx-toolkit /usr/bin/httpx-toolkit /opt/pdtm/bin/httpx; do
+  p=$(command -v "$c" 2>/dev/null) || continue
+  v=$("$p" -version 2>&1) || continue
+  case "$v" in *projectdiscovery*|*"Current Version"*) echo "HTTPX_PATH=$p"; exit 0;; esac
+done
+echo "HTTPX_NOT_FOUND"`
+
+	out, err := sb.Execute(ctx, probe)
+	if err != nil {
+		return "", fmt.Errorf("failed to probe sandbox for httpx: %w", err)
+	}
+	for _, line := range strings.Split(out, "\n") {
+		if strings.HasPrefix(line, "HTTPX_PATH=") {
+			return strings.TrimSpace(strings.TrimPrefix(line, "HTTPX_PATH=")), nil
 		}
 	}
-	return "", fmt.Errorf("projectdiscovery/httpx not found (the 'httpx' on PATH is the Python client). Install it with: go install github.com/projectdiscovery/httpx/cmd/httpx@latest — and ensure ~/go/bin precedes /usr/bin on PATH, or run inside the sandbox")
+	return "", fmt.Errorf("projectdiscovery/httpx not found inside the sandbox (the 'httpx' on PATH may be the Python client). Install it in the sandbox with: go install github.com/projectdiscovery/httpx/cmd/httpx@latest")
 }
 
 // resolveVolatility returns a usable Volatility 3 console script. The PyPI
 // package has shipped under several entry-point names over time (vol, vol3,
 // volatility3); pick the first one present on PATH.
-func resolveVolatility() (string, error) {
-	for _, name := range []string{"vol3", "vol", "volatility3"} {
-		if path, err := exec.LookPath(name); err == nil {
-			return path, nil
+func resolveVolatility(ctx context.Context, sb *sandbox.Docker) (string, error) {
+	if sb == nil {
+		return "", fmt.Errorf("no sandbox configured; volatility3 runs inside the sandbox")
+	}
+	out, err := sb.Execute(ctx, `for c in vol3 vol volatility3; do p=$(command -v "$c" 2>/dev/null) && { echo "VOL_PATH=$p"; exit 0; }; done; echo "VOL_NOT_FOUND"`)
+	if err != nil {
+		return "", fmt.Errorf("failed to probe sandbox for volatility3: %w", err)
+	}
+	for _, line := range strings.Split(out, "\n") {
+		if strings.HasPrefix(line, "VOL_PATH=") {
+			return strings.TrimSpace(strings.TrimPrefix(line, "VOL_PATH=")), nil
 		}
 	}
-	return "", fmt.Errorf("volatility3 not found. Install it with: pipx install volatility3 (or pip install volatility3) and ensure its bin dir is on PATH")
+	return "", fmt.Errorf("volatility3 not found inside the sandbox. Install it with: pipx install volatility3")
 }
 
 // buildNmapFlags assembles nmap CLI flags for the given mode and optional
@@ -101,7 +104,7 @@ func buildNmapFlags(mode, ports string) string {
 			cleaned = append(cleaned, fields[i])
 		}
 		flags = strings.Join(cleaned, " ")
-		flags = fmt.Sprintf("%s -p %s", flags, ports)
+		flags = fmt.Sprintf("%s -p %s", flags, shellutil.Quote(ports))
 	}
 	return flags
 }
@@ -147,7 +150,7 @@ func (r *ToolRegistry) registerToolWrappers() {
 			cmd += " -dast"
 		}
 		if tags != "" {
-			cmd += fmt.Sprintf(" -tags %s", tags)
+			cmd += fmt.Sprintf(" -tags %s", shellutil.Quote(tags))
 		}
 		cmd += " 2>&1"
 		out, err := r.sandbox.Execute(ctx, cmd)
@@ -177,7 +180,7 @@ func (r *ToolRegistry) registerToolWrappers() {
 		}
 		cmd := fmt.Sprintf("gobuster %s -u %s -w %s -t 40 -q --no-error", mode, shellutil.Quote(target), shellutil.Quote(wordlist))
 		if extensions != "" && mode == "dir" {
-			cmd += fmt.Sprintf(" -x %s", extensions)
+			cmd += fmt.Sprintf(" -x %s", shellutil.Quote(extensions))
 		}
 		cmd += " 2>&1"
 		out, err := r.sandbox.Execute(ctx, cmd)
@@ -243,7 +246,7 @@ func (r *ToolRegistry) registerToolWrappers() {
 			cmd += fmt.Sprintf(" --data=%q", data)
 		}
 		if tamper != "" {
-			cmd += fmt.Sprintf(" --tamper=%s", tamper)
+			cmd += fmt.Sprintf(" --tamper=%s", shellutil.Quote(tamper))
 		}
 		cmd += " 2>&1"
 		out, err := r.sandbox.Execute(ctx, cmd)
@@ -292,7 +295,7 @@ func (r *ToolRegistry) registerToolWrappers() {
 		if target == "" {
 			return "[Error] target is required"
 		}
-		bin, err := resolveHttpx()
+		bin, err := resolveHttpx(ctx, r.sandbox)
 		if err != nil {
 			return fmt.Sprintf("[httpx Error] %v", err)
 		}
@@ -391,7 +394,7 @@ echo "=== ZSTEG ==="
 if command -v zsteg >/dev/null 2>&1; then zsteg %s 2>&1 | head -10; else echo "[!] zsteg not installed"; fi
 echo ""
 echo "=== FOREMOST (carving to /workspace/foremost) ==="
-if command -v foremost >/dev/null 2>&1; then rm -rf /workspace/foremost && mkdir -p /workspace/foremost && foremost -q -o /workspace/foremost -i %s 2>&1 | tail -3 && ls /workspace/foremost 2>/dev/null; else echo "[!] foremost not installed"; fi
+if command -v foremost >/dev/null 2>&1; then outdir=$(mktemp -d /workspace/foremost.XXXXXX) && foremost -q -o "$outdir" -i %s 2>&1 | tail -3 && ls "$outdir" 2>/dev/null; else echo "[!] foremost not installed"; fi
 echo ""
 echo "=== CUSTOM INFO (if image) ==="
 exif %s 2>/dev/null | head -20 || true
@@ -412,16 +415,19 @@ exif %s 2>/dev/null | head -20 || true
 			return "[Error] binary_path and find_addr are required"
 		}
 
+		pyBin, _ := json.Marshal(binaryPath)
+		pyFind, _ := json.Marshal(findAddr)
+		pyAvoid, _ := json.Marshal(avoidAddr)
 		script := fmt.Sprintf(`import angr
 import sys
 
 print("[*] Loading project...")
-p = angr.Project("%s", auto_load_libs=False)
+p = angr.Project(%s, auto_load_libs=False)
 state = p.factory.entry_state()
 simgr = p.factory.simgr(state)
 
-find_addr = int("%s", 16) if "%s".startswith("0x") else "%s"
-avoid_addr = int("%s", 16) if "%s".startswith("0x") and "%s" != "" else None
+find_addr = int(%s, 16) if %s.startswith("0x") else %s
+avoid_addr = int(%s, 16) if %s.startswith("0x") and %s != "" else None
 
 print(f"[*] Exploring... Find: {hex(find_addr) if isinstance(find_addr, int) else find_addr}")
 if avoid_addr:
@@ -437,7 +443,7 @@ if simgr.found:
     print(found_state.posix.dumps(0))
 else:
     print("[-] No path found.")
-`, binaryPath, findAddr, findAddr, findAddr, avoidAddr, avoidAddr, avoidAddr)
+`, pyBin, pyFind, pyFind, pyFind, pyAvoid, pyAvoid, pyAvoid)
 
 		// Write script to sandbox and run
 		scriptPath := "/workspace/angr_solve.py"
@@ -459,9 +465,9 @@ else:
 		if binaryPath == "" {
 			return "[Error] binary_path is required"
 		}
-		cmd := fmt.Sprintf("ropper --file %s", binaryPath)
+		cmd := fmt.Sprintf("ropper --file %s", shellutil.Quote(binaryPath))
 		if search != "" {
-			cmd += fmt.Sprintf(" --search %q", search)
+			cmd += fmt.Sprintf(" --search %s", shellutil.Quote(search))
 		} else {
 			cmd += " --type rop"
 		}
@@ -479,7 +485,7 @@ else:
 		if libcPath == "" {
 			return "[Error] libc_path is required"
 		}
-		cmd := fmt.Sprintf("one_gadget %s 2>&1", libcPath)
+		cmd := fmt.Sprintf("one_gadget %s 2>&1", shellutil.Quote(libcPath))
 		out, err := r.sandbox.Execute(ctx, cmd)
 		if err != nil {
 			return fmt.Sprintf("[one_gadget Error] %v\nOutput: %s", err, out)
@@ -515,7 +521,7 @@ else:
 		if memFile == "" || plugin == "" {
 			return "[Error] mem_file and plugin are required (e.g., windows.pslist, linux.psaux)"
 		}
-		bin, err := resolveVolatility()
+		bin, err := resolveVolatility(ctx, r.sandbox)
 		if err != nil {
 			return fmt.Sprintf("[volatility3 Error] %v", err)
 		}
@@ -612,6 +618,12 @@ else:
 		if module == "" {
 			return "[Error] module is required (e.g. 'exploit/multi/http/maradb_rce')"
 		}
+		if strings.ContainsAny(module, "';\n\r") {
+			return "[Error] module name contains invalid characters"
+		}
+		if strings.ContainsAny(options, "'\n\r") {
+			return "[Error] options contain invalid characters (single quotes and newlines are not allowed)"
+		}
 		cmd := fmt.Sprintf("msfconsole -q -x 'use %s; %s; run; exit'", module, options)
 		res, err := r.sandbox.Execute(ctx, cmd)
 		if err != nil {
@@ -636,7 +648,9 @@ else:
 		if out == "" {
 			out = "/tmp/payload." + format
 		}
-		cmd := fmt.Sprintf("msfvenom -p %s LHOST=%s LPORT=%s -f %s -o %s", payload, lhost, lport, format, out)
+		cmd := fmt.Sprintf("msfvenom -p %s LHOST=%s LPORT=%s -f %s -o %s",
+			shellutil.Quote(payload), shellutil.Quote(lhost), shellutil.Quote(lport),
+			shellutil.Quote(format), shellutil.Quote(out))
 		res, err := r.sandbox.Execute(ctx, cmd)
 		if err != nil {
 			return fmt.Sprintf("[MSFVenom Error] %v\nOutput: %s", err, res)

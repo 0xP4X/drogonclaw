@@ -95,21 +95,60 @@ type Model struct {
 	activeToolDetail *ToolDetail
 
 	// New redesign state
-	theme      Theme
-	layout     tuiLayout
-	leader     LeaderState
-	modelName  string
-	startTime  time.Time
-	lastPhase  string
-	toolCount  int
-	findingCount int
-	entityCount  int
-	relationCount int
-	totalTokens  int
-	totalCost    float64
-	recentTools      []string
-	findings         []string
-	lastFindingsIdx  int // tracks how many findings were shown inline on last EvDone
+	theme           Theme
+	layout          tuiLayout
+	leader          LeaderState
+	modelName       string
+	startTime       time.Time
+	lastPhase       string
+	toolCount       int
+	findingCount    int
+	entityCount     int
+	relationCount   int
+	totalTokens     int
+	totalCost       float64
+	recentTools     []string
+	findings        []string
+	lastFindingsIdx int // tracks how many findings were shown inline on last EvDone
+
+	// mouseClicks mirrors whether the terminal is reporting mouse events to us.
+	// Default false (opencode-style) so native drag-select copy works; F8 or
+	// /mouse enables click/wheel interaction.
+	mouseClicks bool
+
+	// todos is the live task list mirrored from the agent (todo_write tool or
+	// mission-plan seed). thinkingBuf accumulates reasoning deltas that are
+	// flushed into the transcript as a dim "Thinking" block.
+	todos       []agent.Todo
+	thinkingBuf string
+
+	// Subagent task tracking (live entries driven by structured agent events).
+	subagents      []*SubagentRun
+	subagentIndex  map[string]*SubagentRun
+	showSubagents  bool
+	subagentSel    int
+	subagentDetail bool
+
+	// Clickable row regions captured during render (absolute terminal rows).
+	sidebarSubagentHits []subagentHit
+	panelSubagentHits   []subagentHit
+
+	// Runtime model picker overlay.
+	showModelPicker bool
+	pickerModels    []string
+	pickerSel       int
+	pickerScroll    int
+	pickerFilter    string
+	pickerLoading   bool
+	pickerErr       string
+	pickerProvider  string
+	pickerCurrent   string
+	pickerHits      []modelPickerHit
+
+	// Incremental wrapping cache: wrapCache[i] is the wrapped form of lines[i]
+	// at wrapWidth. Only changed/new lines are re-wrapped.
+	wrapCache []string
+	wrapWidth int
 }
 
 type cmdHint struct {
@@ -133,7 +172,7 @@ func New(
 	sb *sandbox.Docker,
 ) (*Model, error) {
 	sp := spinner.New()
-	sp.Spinner = spinner.Line
+	sp.Spinner = spinner.Pulse
 	sp.Style = SpinnerStyle
 
 	ta := textarea.New()
@@ -189,9 +228,11 @@ func New(
 		leader: LeaderState{
 			Timeout: 2 * time.Second,
 		},
-		startTime:  time.Now(),
+		startTime:   time.Now(),
 		showSidebar: true,
+		modelName:   cfg.GetModel(),
 	}
+	m.initSubagentState()
 
 	return m, nil
 }
@@ -221,13 +262,13 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			var sb strings.Builder
 			sb.WriteString("\n")
 			sb.WriteString(SectionHeaderStyle.Render("  ⚡ WELCOME TO DROGONCLAW") + "\n")
-			sb.WriteString(SectionRuleStyle.Render("  " + strings.Repeat("─", 60)) + "\n\n")
+			sb.WriteString(SectionRuleStyle.Render("  "+strings.Repeat("─", 60)) + "\n\n")
 			sb.WriteString(HintDescStyle.Render("  Configuration required. Run /setup to get started:") + "\n\n")
 			sb.WriteString(InfoStyle.Render("  /setup        Launch interactive configuration wizard") + "\n")
 			sb.WriteString(InfoStyle.Render("  /help         Show all available commands") + "\n")
 			sb.WriteString(InfoStyle.Render("  /config       View current settings") + "\n\n")
 			sb.WriteString(WarningStyle.Render("  Tip: You can use DrogonClaw immediately with /setup") + "\n")
-			sb.WriteString(SectionRuleStyle.Render("  " + strings.Repeat("─", 60)) + "\n\n")
+			sb.WriteString(SectionRuleStyle.Render("  "+strings.Repeat("─", 60)) + "\n\n")
 			m.appendLine(sb.String())
 		}
 		return m, nil
@@ -282,15 +323,7 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 
 		// Ctrl+B toggles sidebar
 		if msg.String() == "ctrl+b" {
-			if m.showSidebar || m.width >= sidebarMinWidth+20 {
-				m.showSidebar = !m.showSidebar
-			}
-			state := "OFF"
-			if m.showSidebar {
-				state = "ON"
-			}
-			m.appendLine(InfoStyle.Render(fmt.Sprintf("  [-] Sidebar %s", state)))
-			return m, nil
+			return m, m.runSlashCommandByName("/sidebar")
 		}
 
 		// Ctrl+T toggles tool detail panel
@@ -345,6 +378,12 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			return m, nil
 		}
 
+		// F8 toggles mouse capture: off (default) lets the terminal handle
+		// drag-select & copy natively; on enables clicks and wheel.
+		if msg.String() == "f8" {
+			return m.toggleMouseClicks()
+		}
+
 		// Leader key handling
 		if msg.String() == "ctrl+x" {
 			m.leader.Active = true
@@ -359,11 +398,8 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			} else {
 				switch msg.String() {
 				case "b":
-					if m.showSidebar || m.width >= sidebarMinWidth+20 {
-						m.showSidebar = !m.showSidebar
-					}
 					m.leader.Active = false
-					return m, nil
+					return m, m.runSlashCommandByName("/sidebar")
 				case "n":
 					m.leader.Active = false
 					return m, m.newSession()
@@ -376,6 +412,10 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				case "t":
 					m.leader.Active = false
 					return m, m.listThemes()
+				case "s":
+					m.leader.Active = false
+					m.toggleSubagentsPanel()
+					return m, nil
 				case "e":
 					m.leader.Active = false
 					return m, m.openEditor()
@@ -389,6 +429,14 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 					m.leader.Active = false
 				}
 			}
+		}
+
+		if cmd, handled := m.handleModelPickerKey(msg); handled {
+			return m, cmd
+		}
+
+		if cmd, handled := m.handleSubagentKey(msg); handled {
+			return m, cmd
 		}
 
 		if m.pendingConfirm != "" {
@@ -585,6 +633,18 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.selectedHint = 0
 		}
 
+	case tea.MouseMsg:
+		if m.handleModelPickerMouse(msg) {
+			return m, nil
+		}
+		if m.handleSubagentMouse(msg) {
+			return m, nil
+		}
+		// Wheel/other mouse events fall through to the viewport below.
+
+	case ModelListMsg:
+		m.handleModelListMsg(msg)
+
 	case spinner.TickMsg:
 		if m.executing {
 			var spinCmd tea.Cmd
@@ -646,6 +706,21 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.appendLine(WarningStyle.Render(fmt.Sprintf("  [~] Pager exited: %v", msg.Err)))
 		} else {
 			m.appendLine(InfoStyle.Render("  [i] Returned to DrogonClaw."))
+		}
+
+	case EditorFinishedMsg:
+		if msg.Path != "" {
+			data, rerr := os.ReadFile(msg.Path)
+			_ = os.Remove(msg.Path)
+			if msg.Err != nil {
+				m.appendLine(WarningStyle.Render(fmt.Sprintf("  [~] Editor exited: %v", msg.Err)))
+			} else if rerr == nil && strings.TrimSpace(string(data)) != "" {
+				m.input.SetValue(strings.TrimRight(string(data), "\n"))
+				m.input.CursorEnd()
+				m.appendLine(InfoStyle.Render("  [i] Prompt loaded from editor. Press Enter to run (or edit it first)."))
+			} else {
+				m.appendLine(InfoStyle.Render("  [i] Editor closed with an empty prompt."))
+			}
 		}
 
 	case tea.QuitMsg:
@@ -1040,46 +1115,59 @@ func (m *Model) newSession() tea.Cmd {
 		m.recentTools = nil
 		m.findings = nil
 		m.lastFindingsIdx = 0
+		m.subagents = nil
+		m.subagentIndex = make(map[string]*SubagentRun)
+		m.showSubagents = false
+		m.subagentDetail = false
+		m.subagentSel = 0
+		m.todos = nil
+		m.thinkingBuf = ""
+		m.invalidateWrapCache()
 		return nil
 	}
+}
+
+// runSlashCommandByName dispatches registered slash commands so leader keys and
+// palette entries share one implementation (no mock handlers).
+func (m *Model) runSlashCommandByName(name string) tea.Cmd {
+	for _, c := range slashCommands {
+		if c.matches(name) {
+			mm, cmd := c.run(m, "")
+			*m = *mm
+			return cmd
+		}
+	}
+	return nil
+}
+
+// toggleMouseClicks flips terminal mouse reporting. With capture OFF (the
+// default, matching opencode) the terminal owns the mouse: drag to select and
+// copy text like in any shell. With capture ON the TUI receives clicks, wheel
+// events, and hover used by the picker/sidebar — native selection then needs
+// Shift+drag in most terminals.
+func (m *Model) toggleMouseClicks() (*Model, tea.Cmd) {
+	m.mouseClicks = !m.mouseClicks
+	if m.mouseClicks {
+		m.appendLine(InfoStyle.Render("  [🖱] Mouse capture ON — clicks and wheel active; hold Shift while dragging to select text."))
+		return m, tea.EnableMouseCellMotion
+	}
+	m.appendLine(InfoStyle.Render("  [✋] Mouse capture OFF — drag to select & copy with your terminal. Press F8 to re-enable clicks."))
+	return m, tea.DisableMouse
 }
 
 func (m *Model) listSessions() tea.Cmd {
-	return func() tea.Msg {
-		// This would open a session list view
-		// For now, just show a message
-		return nil
-	}
+	return m.runSlashCommandByName("/timeline")
 }
 
 func (m *Model) listModels() tea.Cmd {
-	return func() tea.Msg {
-		// This would open a model list view
-		// For now, just show a message
-		return nil
-	}
+	return m.runSlashCommandByName("/models")
 }
 
 func (m *Model) listThemes() tea.Cmd {
-	return func() tea.Msg {
-		// This would open a theme list view
-		// For now, just show a message
-		return nil
-	}
-}
-
-func (m *Model) openEditor() tea.Cmd {
-	return func() tea.Msg {
-		// This would open an external editor
-		// For now, just show a message
-		return nil
-	}
+	return m.runSlashCommandByName("/theme")
 }
 
 func (m *Model) exportSession() tea.Cmd {
-	return func() tea.Msg {
-		// This would export the session
-		// For now, just show a message
-		return nil
-	}
+	m.appendLine(m.copyConversation())
+	return nil
 }

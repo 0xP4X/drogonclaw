@@ -24,28 +24,28 @@ type ToolDetail struct {
 // Tool detail styles
 var (
 	ToolDetailHeaderStyle = lipgloss.NewStyle().
-		Foreground(ColorAccent).
-		Bold(true).
-		MarginBottom(1)
+				Foreground(ColorAccent).
+				Bold(true).
+				MarginBottom(1)
 
 	ToolDetailLabelStyle = lipgloss.NewStyle().
-		Foreground(ColorDim).
-		Width(12)
+				Foreground(ColorDim).
+				Width(12)
 
 	ToolDetailValueStyle = lipgloss.NewStyle().
-		Foreground(ColorWhite)
+				Foreground(ColorWhite)
 
 	ToolDetailSuccessStyle = lipgloss.NewStyle().
-		Foreground(ColorSuccess).
-		Bold(true)
+				Foreground(ColorSuccess).
+				Bold(true)
 
 	ToolDetailErrorStyle = lipgloss.NewStyle().
-		Foreground(ColorDanger).
-		Bold(true)
+				Foreground(ColorDanger).
+				Bold(true)
 
 	ToolDetailOutputStyle = lipgloss.NewStyle().
-		Foreground(ColorSubtle).
-		MarginLeft(2)
+				Foreground(ColorSubtle).
+				MarginLeft(2)
 )
 
 // renderToolDetailPanel renders the tool execution detail panel

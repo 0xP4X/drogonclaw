@@ -143,9 +143,14 @@ func Run(ctx context.Context, cfg Config, tools *agent.ToolRegistry, graph *memo
 		}
 	}
 
-	// Phase 5 — Record to loot DB + report
-	for i := range rep.Findings {
-		if loot != nil {
+	// Phase 5 — Record only verified findings to the loot DB. Unverified
+	// candidates stay in the report for the operator and must not pollute
+	// cross-session intelligence.
+	if loot != nil {
+		for i := range rep.Findings {
+			if !rep.Findings[i].Verified {
+				continue
+			}
 			_ = loot.InsertVulnerability(
 				rep.Findings[i].Target,
 				"",
@@ -174,19 +179,42 @@ func call(tools *agent.ToolRegistry, name string, args map[string]any, calls *in
 func severityFromText(s string) Severity {
 	low := strings.ToLower(s)
 	switch {
-	case strings.Contains(low, "critical") || strings.Contains(low, "rce") ||
+	case containsWord(low, "critical") || containsWord(low, "rce") ||
 		strings.Contains(low, "remote code execution") || strings.Contains(low, "command execution"):
 		return SeverityCritical
-	case strings.Contains(low, "high") || strings.Contains(low, "sqli") ||
+	case containsWord(low, "high") || containsWord(low, "sqli") ||
 		strings.Contains(low, "sql injection") || strings.Contains(low, "authentication bypass"):
 		return SeverityHigh
-	case strings.Contains(low, "medium") || strings.Contains(low, "xss") ||
-		strings.Contains(low, "ssrf") || strings.Contains(low, "csrf") ||
-		strings.Contains(low, "idor"):
+	case containsWord(low, "medium") || containsWord(low, "xss") ||
+		containsWord(low, "ssrf") || containsWord(low, "csrf") ||
+		containsWord(low, "idor"):
 		return SeverityMedium
 	default:
 		return SeverityLow
 	}
+}
+
+// containsWord reports whether token appears as a standalone word, so
+// "resource" does not match "rce" and "bypassed" does not match "bypass".
+func containsWord(haystack, token string) bool {
+	for i := 0; ; {
+		j := strings.Index(haystack[i:], token)
+		if j == -1 {
+			return false
+		}
+		start := i + j
+		end := start + len(token)
+		beforeOK := start == 0 || !isWordChar(haystack[start-1])
+		afterOK := end == len(haystack) || !isWordChar(haystack[end])
+		if beforeOK && afterOK {
+			return true
+		}
+		i = start + 1
+	}
+}
+
+func isWordChar(b byte) bool {
+	return b >= 'a' && b <= 'z' || b >= 'A' && b <= 'Z' || b >= '0' && b <= '9' || b == '_'
 }
 
 // cveRef extracts the first CVE reference from a blob of text, if any.

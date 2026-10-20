@@ -79,17 +79,6 @@ func (m *Manager) GetProvider() string {
 	return strings.ToLower(p)
 }
 
-func (m *Manager) GetRouterMode() string {
-	mode := m.GetString("ROUTER_MODE")
-	if mode == "" {
-		mode = os.Getenv("ROUTER_MODE")
-	}
-	if mode == "" {
-		mode = "off" // Routing disabled by default
-	}
-	return strings.ToLower(mode)
-}
-
 func (m *Manager) GetModel() string {
 	mod := m.GetString("AI_MODEL")
 	if mod == "" {
@@ -140,15 +129,9 @@ func (m *Manager) GetAPIKey() string {
 		return firstNonEmpty(m.GetString("GOOGLE_API_KEY"), os.Getenv("GOOGLE_API_KEY"))
 	case "ollama":
 		return "ollama"
-	case "9router":
-		return firstNonEmpty(m.GetString("NINEROUTER_API_KEY"), os.Getenv("NINEROUTER_API_KEY"))
 	default: // openrouter
 		return firstNonEmpty(m.GetString("OPENROUTER_API_KEY"), os.Getenv("OPENROUTER_API_KEY"))
 	}
-}
-
-func (m *Manager) GetNineRouterAPIKey() string {
-	return firstNonEmpty(m.GetString("NINEROUTER_API_KEY"), os.Getenv("NINEROUTER_API_KEY"))
 }
 
 func (m *Manager) GetBaseURL() string {
@@ -166,8 +149,6 @@ func (m *Manager) GetBaseURL() string {
 		return base + "/v1"
 	case "gemini":
 		return "https://generativelanguage.googleapis.com/v1beta/openai/"
-	case "9router":
-		return "https://api.9router.ai/v1"
 	default:
 		return "https://openrouter.ai/api/v1"
 	}
@@ -274,6 +255,12 @@ func (m *Manager) GetTheme() string {
 
 func (m *Manager) SetTheme(name string) {
 	m.Set("THEME", name)
+}
+
+func (m *Manager) SetModel(model string) {
+	if v := strings.TrimSpace(model); v != "" {
+		m.Set("AI_MODEL", v)
+	}
 }
 
 func (m *Manager) IsAutopilot() bool { return m.GetAutopilot() }

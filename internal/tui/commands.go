@@ -16,6 +16,7 @@ import (
 	"github.com/0xP4X/drogonclaw-go/internal/ctf"
 	"github.com/0xP4X/drogonclaw-go/internal/health"
 	"github.com/0xP4X/drogonclaw-go/internal/intel"
+	"github.com/0xP4X/drogonclaw-go/internal/shellutil"
 	tea "github.com/charmbracelet/bubbletea"
 )
 
@@ -34,7 +35,7 @@ func helpfulError(title string, details string, options []string, example string
 		sb.WriteString(WarningStyle.Render(fmt.Sprintf("      %s", details)) + "\n")
 	}
 	if len(options) > 0 {
-		sb.WriteString(HintDescStyle.Render("      Available: " + strings.Join(options, ", ")) + "\n")
+		sb.WriteString(HintDescStyle.Render("      Available: "+strings.Join(options, ", ")) + "\n")
 	}
 	if example != "" {
 		sb.WriteString(InfoStyle.Render(fmt.Sprintf("      Example: %s", example)) + "\n")
@@ -229,7 +230,7 @@ func controlsCommands() []slashCommand {
 		{
 			names:    []string{"/config"},
 			category: catControls,
-			desc:     "View or modify settings (provider, model, routing, theme, execution)",
+			desc:     "View or modify settings (provider, model, theme, execution)",
 			args:     "[set KEY VALUE]",
 			run: func(m *Model, args string) (*Model, tea.Cmd) {
 				if args == "" {
@@ -265,18 +266,9 @@ func controlsCommands() []slashCommand {
 			},
 		},
 		{
-			names:    []string{"/router"},
-			category: catControls,
-			desc:     "Configure intelligent routing (auto|local|9router|off|status)",
-			args:     "[auto|local|9router|off|status]",
-			run: func(m *Model, args string) (*Model, tea.Cmd) {
-				return m.handleRouterCommand(args)
-			},
-		},
-		{
 			names:    []string{"/providers"},
 			category: catControls,
-			desc:     "Show provider health and routing status",
+			desc:     "Show configured providers, API keys, and endpoints",
 			run: func(m *Model, args string) (*Model, tea.Cmd) {
 				return m.handleProvidersCommand(args)
 			},
@@ -288,6 +280,15 @@ func controlsCommands() []slashCommand {
 			args:     "[name]",
 			run: func(m *Model, args string) (*Model, tea.Cmd) {
 				return m.handleThemeCommand(args)
+			},
+		},
+		{
+			names:    []string{"/models"},
+			category: catControls,
+			desc:     "Pick or switch LLM model at runtime",
+			args:     "[name|index]",
+			run: func(m *Model, args string) (*Model, tea.Cmd) {
+				return m.handleModelsCommand(args)
 			},
 		},
 		{
@@ -317,7 +318,17 @@ func (m *Model) handleConfigSet(key, val string) (*Model, tea.Cmd) {
 
 	switch key {
 	case "AUTOPILOT", "EXECUTION_MODE":
-		enabled := strings.ToLower(val) == "on" || strings.ToLower(val) == "true" || strings.ToLower(val) == "autonomous"
+		var enabled bool
+		switch strings.ToLower(val) {
+		case "on", "true", "autonomous":
+			enabled = true
+		case "off", "false", "manual":
+			enabled = false
+		default:
+			m.appendLine(ErrorStyle.Render(fmt.Sprintf("  [✗] Invalid value %q for %s", val, key)))
+			m.appendLine(HintDescStyle.Render("      Use: on/off (aliases: autonomous/manual, true/false)"))
+			return m, nil
+		}
 		m.autopilot = enabled
 		m.orch.Autopilot = enabled
 		m.cfg.SetAutopilot(enabled)
@@ -328,12 +339,14 @@ func (m *Model) handleConfigSet(key, val string) (*Model, tea.Cmd) {
 		m.appendLine(ToolDoneStyle.Render(fmt.Sprintf("  [✓] Execution Mode: %s", state)))
 
 	case "OPSEC", "EVASION":
-		lower := strings.ToLower(val)
-		if lower == "high" || lower == "medium" || lower == "low" {
-			m.opsecMgr.Toggle()
-			m.appendLine(ToolDoneStyle.Render(fmt.Sprintf("  [✓] Evasion Level: %s", lower)))
-		} else {
-			m.appendLine(ErrorStyle.Render("  [✗] Evasion must be: high, medium, or low"))
+		switch strings.ToLower(val) {
+		case "off", "on", "low", "medium", "high":
+			m.opsecMgr.SetLevel(val)
+			m.appendLine(ToolDoneStyle.Render(fmt.Sprintf("  [✓] OPSEC/stealth level: %s", strings.ToUpper(string(m.opsecMgr.Level())))))
+			m.appendLine(HintDescStyle.Render("      System prompt will include stealth directives on the next run."))
+		default:
+			m.appendLine(ErrorStyle.Render("  [✗] OPSEC level must be: off, on, low, medium, or high"))
+			m.appendLine(HintDescStyle.Render("      Example: /set OPSEC high  (alias: /set EVASION high)"))
 			return m, nil
 		}
 
@@ -349,13 +362,13 @@ func (m *Model) handleConfigSet(key, val string) (*Model, tea.Cmd) {
 	case "THEME":
 		return m.handleThemeCommand(val)
 
-	case "AI_PROVIDER", "AI_MODEL", "ROUTER_MODE", "NINEROUTER_API_KEY":
+	case "AI_PROVIDER", "AI_MODEL":
 		m.cfg.Set(key, val)
 		m.appendLine(ToolDoneStyle.Render(fmt.Sprintf("  [✓] %s set to: %s", key, truncate(val, 40))))
 
 	default:
 		m.appendLine(WarningStyle.Render(fmt.Sprintf("  [!] Unknown setting: %s", key)))
-		m.appendLine(HintDescStyle.Render("  Available: AUTOPILOT/EXECUTION_MODE, OPSEC/EVASION, SANDBOX/ISOLATION, THEME, AI_PROVIDER, AI_MODEL, ROUTER_MODE, NINEROUTER_API_KEY"))
+		m.appendLine(HintDescStyle.Render("  Available: AUTOPILOT/EXECUTION_MODE, OPSEC/EVASION, SANDBOX/ISOLATION, THEME, AI_PROVIDER, AI_MODEL"))
 	}
 	return m, nil
 }
@@ -385,7 +398,7 @@ func sessionCommands() []slashCommand {
 		{
 			names:    []string{"/cost"},
 			category: catSession,
-			desc:     "Token usage breakdown: input/output tokens, cost, routing savings",
+			desc:     "Token usage breakdown: input/output tokens and estimated cost",
 			run: func(m *Model, _ string) (*Model, tea.Cmd) {
 				if m.tracker == nil {
 					m.appendLine(WarningStyle.Render("  [!] No token tracker active."))
@@ -514,22 +527,37 @@ func (m *Model) handleFindingsSummary() (*Model, tea.Cmd) {
 
 	if len(m.findings) == 0 {
 		sb.WriteString(HintDescStyle.Render("  No security findings detected in current session yet.\n"))
-		sb.WriteString(HintDescStyle.Render("  Run recon or exploitation tasks (e.g. /analyze target.com) to discover assets.\n\n"))
+		sb.WriteString(HintDescStyle.Render("  Run recon or exploitation tasks (e.g. /analyze target.com) to discover assets.\n"))
+		sb.WriteString(HintDescStyle.Render("  Tip: findings auto-appear inline after each run — and use /timeline for raw evidence.\n\n"))
 	} else {
-		sb.WriteString(fmt.Sprintf("  Total Session Findings: %d\n\n", len(m.findings)))
-		for _, f := range m.findings {
-			badge := ToolDoneStyle.Render(" [FINDING] ")
-			low := strings.ToLower(f)
-			if strings.Contains(low, "flag") || strings.Contains(low, "ctf") {
-				badge = StatusOnStyle.Render(" 🚩 FLAG ")
-			} else if strings.Contains(low, "cve-") || strings.Contains(low, "vulnerability") || strings.Contains(low, "critical") || strings.Contains(low, "rce") || strings.Contains(low, "sqli") {
-				badge = StatusAlertStyle.Render(" ⚡ VULN ")
-			} else if strings.Contains(low, "cred") || strings.Contains(low, "password") || strings.Contains(low, "hash") || strings.Contains(low, "user") {
-				badge = WarningStyle.Render(" 🔑 CRED ")
-			} else if strings.Contains(low, "port") || strings.Contains(low, "service") {
-				badge = InfoStyle.Render(" 🔍 ASSET ")
+		sb.WriteString(fmt.Sprintf("  Total Session Findings: %d\n", len(m.findings)))
+		sb.WriteString(HintDescStyle.Render("  /timeline for raw evidence  ·  inline badges show after each run\n\n"))
+		for i, f := range m.findings {
+			display, source := splitFinding(f)
+			evidence := display
+			if idx := strings.Index(display, "] "); idx >= 0 {
+				evidence = strings.TrimSpace(display[idx+2:])
 			}
-			sb.WriteString(fmt.Sprintf("  %s %s\n", badge, f))
+			if evidence == "" {
+				evidence = display
+			}
+			badge := ToolDoneStyle.Render(" [FIND] ")
+			low := strings.ToLower(f)
+			switch {
+			case strings.Contains(low, "flag") || strings.Contains(low, "ctf"):
+				badge = StatusOnStyle.Render(" 🚩 FLAG ")
+			case strings.Contains(low, "cve-") || strings.Contains(low, "vulnerability") || strings.Contains(low, "rce") || strings.Contains(low, "sqli") || strings.Contains(low, "xss"):
+				badge = StatusAlertStyle.Render(" ⚡ VULN ")
+			case strings.Contains(low, "credential") || strings.Contains(low, "password") || strings.Contains(low, "hash"):
+				badge = WarningStyle.Render(" 🔑 CRED ")
+			case strings.Contains(low, "[info]"):
+				badge = InfoStyle.Render(" 🔍 INFO ")
+			}
+			srcHint := ""
+			if source != "" {
+				srcHint = HintDescStyle.Render(fmt.Sprintf("  ← %s", source))
+			}
+			sb.WriteString(fmt.Sprintf("  %d. %s %s%s\n", i+1, badge, truncate(evidence, 96), srcHint))
 		}
 		sb.WriteString("\n")
 	}
@@ -544,9 +572,11 @@ func uiCommands() []slashCommand {
 			category: catUI,
 			desc:     "Toggle the sidebar panel (Ctrl+B)",
 			run: func(m *Model, _ string) (*Model, tea.Cmd) {
-				if m.showSidebar || m.width >= sidebarMinWidth+20 {
-					m.showSidebar = !m.showSidebar
+				if !m.showSidebar && m.width < sidebarMinWidth+20 {
+					m.appendLine(WarningStyle.Render(fmt.Sprintf("  [!] Terminal too narrow for the sidebar (needs ≥ %d columns).", sidebarMinWidth+20)))
+					return m, nil
 				}
+				m.showSidebar = !m.showSidebar
 				state := "OFF"
 				if m.showSidebar {
 					state = "ON"
@@ -569,7 +599,97 @@ func uiCommands() []slashCommand {
 				return m, nil
 			},
 		},
+		{
+			names:    []string{"/subagents", "/tasks"},
+			category: catUI,
+			desc:     "Live subagent task panel (Ctrl+X s)",
+			run: func(m *Model, _ string) (*Model, tea.Cmd) {
+				m.toggleSubagentsPanel()
+				state := "CLOSED"
+				if m.showSubagents {
+					state = "OPEN"
+				}
+				m.appendLine(InfoStyle.Render(fmt.Sprintf("  [subagents] %s — %d tracked", state, len(m.subagents))))
+				return m, nil
+			},
+		},
+		{
+			names:    []string{"/mouse"},
+			category: catUI,
+			desc:     "Toggle mouse capture: click UI vs select & copy text (F8)",
+			run: func(m *Model, _ string) (*Model, tea.Cmd) {
+				return m.toggleMouseClicks()
+			},
+		},
 	}
+}
+
+func (m *Model) handleModelsCommand(args string) (*Model, tea.Cmd) {
+	arg := strings.TrimSpace(args)
+	provider := m.cfg.GetProvider()
+	// Snapshot for goroutine captures.
+	providerCopy := provider
+
+	// Switch path — bare name/id switches instantly; numeric index resolves async.
+	if arg != "" {
+		if idx := parseModelIndex(arg); idx > 0 {
+			// Async index -> id resolution so UI stays responsive.
+			m.appendLine(SpinnerStyle.Render(fmt.Sprintf("  [*] Resolving model #%d for %s ...", idx, providerCopy)))
+			m2, ctx, events, cmd := m.beginTask(15*time.Second, "verifying", "models", 4)
+			targetArg := arg
+			go func() {
+				defer close(events)
+				ids, err := m2.orch.GetProvider().ListModels(ctx)
+				resolved := targetArg
+				if err == nil {
+					ids = dedupeModelIDs(ids)
+				}
+				if err == nil && idx >= 1 && idx <= len(ids) {
+					resolved = ids[idx-1]
+				} else if err != nil {
+					events <- agent.Event{Type: agent.EvError, Content: fmt.Sprintf("Could not resolve model #%d: %v — try /models <model-id> directly.", idx, err)}
+					return
+				} else {
+					events <- agent.Event{Type: agent.EvError, Content: fmt.Sprintf("Model #%d out of range (1..%d). Run /models to see the list.", idx, len(ids))}
+					return
+				}
+				m2.cfg.SetModel(resolved)
+				if m2.orch != nil && m2.orch.GetProvider() != nil {
+					m2.orch.GetProvider().SetModel(resolved)
+				}
+				m2.modelName = resolved
+				events <- agent.Event{Type: agent.EvDone, Content: ToolDoneStyle.Render(fmt.Sprintf("  [✓] Model: %s  (provider: %s)", resolved, providerCopy)) + "\n" + HintDescStyle.Render("      Saved to ~/.drogonclaw/config.json — takes effect immediately.")}
+			}()
+			return m2, cmd
+		}
+		m.cfg.SetModel(arg)
+		if m.orch != nil && m.orch.GetProvider() != nil {
+			m.orch.GetProvider().SetModel(arg)
+		}
+		m.modelName = arg
+		m.appendLine(ToolDoneStyle.Render(fmt.Sprintf("  [✓] Model: %s  (provider: %s)", arg, provider)))
+		m.appendLine(HintDescStyle.Render("      Saved to ~/.drogonclaw/config.json — takes effect immediately."))
+		return m, nil
+	}
+	// No argument: open the interactive runtime picker for the active provider.
+	return m, m.openModelPicker()
+}
+
+func parseModelIndex(s string) int {
+	s = strings.TrimSpace(s)
+	if s == "" {
+		return 0
+	}
+	for _, ch := range s {
+		if ch < '0' || ch > '9' {
+			return 0
+		}
+	}
+	n := 0
+	for _, ch := range s {
+		n = n*10 + int(ch-'0')
+	}
+	return n
 }
 
 func (m *Model) handleThemeCommand(args string) (*Model, tea.Cmd) {
@@ -578,7 +698,7 @@ func (m *Model) handleThemeCommand(args string) (*Model, tea.Cmd) {
 		current := m.cfg.GetTheme()
 		var sb strings.Builder
 		sb.WriteString(SectionHeaderStyle.Render("  AVAILABLE THEMES") + "\n")
-		sb.WriteString(SectionRuleStyle.Render("  " + strings.Repeat("─", 48)) + "\n\n")
+		sb.WriteString(SectionRuleStyle.Render("  "+strings.Repeat("─", 48)) + "\n\n")
 		for _, t := range ListThemes() {
 			marker := "  "
 			style := HintCmdStyle
@@ -698,7 +818,6 @@ func suggestCommands(input string) []string {
 		return fuzzy
 	}
 	deprecatedHints := map[string][]string{
-		"/rate":    {"/router", "/set OPSEC high/medium/low"},
 		"/stealth": {"/set OPSEC high/medium/low"},
 		"/sandbox": {"/set SANDBOX on/off"},
 		"/opsec":   {"/set OPSEC high/medium/low"},
@@ -792,9 +911,8 @@ func (m *Model) handleModeCommand(args string) {
 	}
 }
 
-func currentSessionID() string {
-	return ""
-}
+// currentSessionID is intentionally removed: sessions are identified by the
+// orchestrator session ID carried in the model.
 
 // copyConversation dumps the on-screen transcript to a file and tries to push it
 // to the system clipboard. DrogonClaw runs in the terminal's alternate screen,
@@ -862,6 +980,51 @@ func (m *Model) openViewportInPager() (tea.Cmd, string) {
 	return tea.ExecProcess(c, func(err error) tea.Msg {
 		return PagerFinishedMsg{Err: err, Path: tmpPath}
 	}), ""
+}
+
+// EditorFinishedMsg is sent after the external editor process completes.
+type EditorFinishedMsg struct {
+	Err  error
+	Path string
+}
+
+// openEditor launches $VISUAL/$EDITOR with a temp prompt file so operators can
+// compose long objectives with their own tooling. Whatever is saved becomes the
+// input buffer (Enter still submits, so nothing runs unreviewed).
+func (m *Model) openEditor() tea.Cmd {
+	editor := os.Getenv("VISUAL")
+	if editor == "" {
+		editor = os.Getenv("EDITOR")
+	}
+	if editor == "" {
+		for _, cand := range []string{"nano", "vim", "vi"} {
+			if _, err := exec.LookPath(cand); err == nil {
+				editor = cand
+				break
+			}
+		}
+	}
+	if editor == "" {
+		m.appendLine(ErrorStyle.Render("  [x] No editor found. Set $EDITOR or $VISUAL to use Ctrl+X e."))
+		return nil
+	}
+
+	tmpFile, err := os.CreateTemp("", "drogonclaw-prompt-*.md")
+	if err != nil {
+		m.appendLine(ErrorStyle.Render(fmt.Sprintf("  [x] Could not create temp file: %v", err)))
+		return nil
+	}
+	tmpPath := tmpFile.Name()
+	_ = tmpFile.Close()
+	if cur := m.input.Value(); strings.TrimSpace(cur) != "" {
+		_ = os.WriteFile(tmpPath, []byte(cur), 0600)
+	}
+
+	m.appendLine(InfoStyle.Render(fmt.Sprintf("  [editor] Opening %s — save & quit to load the prompt back.", editor)))
+	c := exec.Command("sh", "-c", editor+" "+shellutil.Quote(tmpPath))
+	return tea.ExecProcess(c, func(err error) tea.Msg {
+		return EditorFinishedMsg{Err: err, Path: tmpPath}
+	})
 }
 
 // copyToClipboard attempts a native clipboard tool (xclip/wl-copy/pbcopy/...).

@@ -15,12 +15,32 @@ func TestGateToolExecutionBlocksActiveToolWithoutEvidence(t *testing.T) {
 	}
 }
 
-func TestGateToolExecutionAllowsActiveToolWithExplicitTarget(t *testing.T) {
+func TestGateToolExecutionBlocksActiveToolEvenWithExplicitTarget(t *testing.T) {
 	r := &ToolRegistry{graph: memory.NewGraph("test_gate_target")}
 
 	msg := r.gateToolExecution("run_exploit", map[string]any{"target": "10.10.10.10"})
+	if msg == "" {
+		t.Fatal("naming a target is a request, not evidence — active tool must stay blocked")
+	}
+}
+
+func TestGateToolExecutionAllowsActiveToolAfterSuccessfulObservation(t *testing.T) {
+	r := &ToolRegistry{graph: memory.NewGraph("test_gate_evidence")}
+	r.recordToolEvidence("run_nmap", "PORT 22/tcp open ssh")
+
+	msg := r.gateToolExecution("run_exploit", map[string]any{"target": "10.10.10.10"})
 	if msg != "" {
-		t.Fatalf("expected active tool to be allowed with explicit target, got %q", msg)
+		t.Fatalf("expected active tool to be allowed after real evidence, got %q", msg)
+	}
+}
+
+func TestFailedObservationDoesNotUnlockActiveTools(t *testing.T) {
+	r := &ToolRegistry{graph: memory.NewGraph("test_gate_failure")}
+	r.recordToolEvidence("run_nmap", "[nmap Error] command not found")
+
+	msg := r.gateToolExecution("run_exploit", map[string]any{"target": "10.10.10.10"})
+	if msg == "" {
+		t.Fatal("a failed scan must never unlock active exploitation")
 	}
 }
 

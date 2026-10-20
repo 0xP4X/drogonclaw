@@ -1,9 +1,12 @@
 package adapt
 
 import (
+	"encoding/base64"
 	"fmt"
 	"regexp"
 	"strings"
+
+	"github.com/0xP4X/drogonclaw-go/internal/shellutil"
 )
 
 // ScriptRiskLevel classifies a script's risk.
@@ -17,8 +20,8 @@ const (
 
 // ScriptAnalysis is the result of analyzing a script before execution.
 type ScriptAnalysis struct {
-	Risk     ScriptRiskLevel
-	Reasons  []string
+	Risk      ScriptRiskLevel
+	Reasons   []string
 	NeedsHitL bool
 }
 
@@ -95,12 +98,14 @@ func BuildScriptCommand(filename, language, code string) (string, error) {
 		return "", fmt.Errorf("unsupported script language: %s", language)
 	}
 
-	// Escape single quotes in code for safe shell embedding
-	escapedCode := strings.ReplaceAll(code, "'", "'\\''")
-
-	// Write to /tmp and execute
-	cmd := fmt.Sprintf("cat > /tmp/%s << 'DROGON_EOF'\n%s\nDROGON_EOF\n%s /tmp/%s",
-		filename, escapedCode, interpreter, filename)
+	// Write to /tmp and execute. Both the filename and the payload are
+	// model-controlled, so the filename is quoted and the code is base64
+	// encoded: a heredoc would let code containing the delimiter escape into
+	// the shell.
+	encoded := base64.StdEncoding.EncodeToString([]byte(code))
+	path := shellutil.Quote("/tmp/" + filename)
+	cmd := fmt.Sprintf("printf '%%s' %s | base64 -d > %s && %s %s",
+		shellutil.Quote(encoded), path, interpreter, path)
 
 	return cmd, nil
 }

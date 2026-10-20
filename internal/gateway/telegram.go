@@ -40,7 +40,7 @@ var (
 	argsKeyOrder = []string{"target", "url", "domain", "host", "ip", "ports", "path", "wordlist", "method"}
 
 	signalMarkers = []string{"found", "open", "vuln", "cve-", "credential", "exposed", "leaked", "200 ok", "banner", "misconfig", "shell", "unauthor"}
-	signalNegate  = []string{"error", "failed", "refused", "timeout", "no result", "no open", "not open", "no ports", "empty", "nothing", "not found", "is closed"}
+	signalNegate  = []string{"error", "failed", "refused", "timeout", "no result", "no open", "not open", "no ports", "empty", "nothing", "not found", "is closed", "no vulnerabilit", "0 vulnerabilit", "not vulnerable", "no finding", "0 finding", "no issue", "0 issue", "no exploit", "0 exploit"}
 )
 
 type TelegramGateway struct {
@@ -620,6 +620,10 @@ func (s *missionSession) apply(ev agent.Event) {
 		s.applyToolDone(ev)
 	case agent.EvStatus:
 		s.applyStatus(ev)
+	case agent.EvSubagentStart, agent.EvSubagentProgress, agent.EvSubagentDone:
+		if ev.Content != "" {
+			s.applyStatus(ev)
+		}
 	case agent.EvError:
 		s.applyError(ev)
 	case agent.EvToken:
@@ -993,15 +997,27 @@ func oneLine(s string) string {
 }
 
 func isSignal(res string) bool {
-	low := strings.ToLower(res)
-	for _, n := range signalNegate {
-		if strings.Contains(low, n) {
-			return false
+	// Evaluate per line: a summary line like "No vulnerabilities found" must
+	// not count as a hit merely because it contains the word "found".
+	for _, line := range strings.Split(res, "\n") {
+		low := strings.ToLower(strings.TrimSpace(line))
+		if low == "" {
+			continue
 		}
-	}
-	for _, m := range signalMarkers {
-		if strings.Contains(low, m) {
-			return true
+		negated := false
+		for _, n := range signalNegate {
+			if strings.Contains(low, n) {
+				negated = true
+				break
+			}
+		}
+		if negated {
+			continue
+		}
+		for _, m := range signalMarkers {
+			if strings.Contains(low, m) {
+				return true
+			}
 		}
 	}
 	return false

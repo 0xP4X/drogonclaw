@@ -183,15 +183,15 @@ func agentAuthN(ctx interface{ Done() <-chan struct{} }, tools *agent.ToolRegist
 	n := 0
 	id := func() string { n++; return "WB-AUTHN-" + itoa(n) }
 
-	if r := call(tools, "auth_bypass_scan", map[string]any{"target_url": url}, calls); strings.Contains(strings.ToLower(r), "bypass") || strings.Contains(strings.ToLower(r), "vulnerable") {
+	if r := call(tools, "auth_bypass_scan", map[string]any{"target_url": url}, calls); strings.Contains(r, "AUTHZ_SIGNAL") {
 		out = append(out, Finding{
 			ID:       id(),
-			Title:    "Authentication weakness from auth_bypass_scan",
+			Title:    "Authentication weakness signal from auth_bypass_scan",
 			Class:    "authn",
 			Severity: severityFromText(r),
 			Target:   url,
 			Location: url,
-			Evidence: snippet(r, "bypass"),
+			Evidence: snippet(r, "AUTHZ_SIGNAL"),
 			PoC:      "auth_bypass_scan against " + url,
 			Verified: false,
 			Source:   "dast",
@@ -310,7 +310,7 @@ func parseNuclei(out, url string, id func() string, src string) []Finding {
 			Location: firstURL(line),
 			Evidence: strings.TrimSpace(line),
 			PoC:      "nuclei -u " + url + " -silent",
-			Verified: cve != "", // a CVE match is treated as confirmed-by-reference
+			Verified: false, // a template match is a candidate, not confirmed impact
 			Source:   src,
 		})
 	}

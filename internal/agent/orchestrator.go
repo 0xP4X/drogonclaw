@@ -30,6 +30,18 @@ const (
 	// EvApproval is emitted before a long-running, low-risk tool executes in
 	// manual mode so the operator can accept or skip it.
 	EvApproval EventType = "approval"
+	// Subagent lifecycle events carry Event.TaskID/TaskName so every delegated
+	// task renders as a first-class, live-updating entry in the TUI. Tool
+	// events with a non-empty TaskID are nested activity of that task.
+	EvSubagentStart    EventType = "subagent_start"
+	EvSubagentProgress EventType = "subagent_progress"
+	EvSubagentDone     EventType = "subagent_done"
+	// EvReasoning carries model thinking/reasoning text (Content) streamed
+	// from providers that expose it (reasoning_content / <thinking>).
+	EvReasoning EventType = "reasoning"
+	// EvTodos carries the full updated task list whenever the model calls
+	// todo_write or the mission plan seeds one.
+	EvTodos EventType = "todos"
 )
 
 // Event is emitted to the TUI during agent execution.
@@ -42,6 +54,42 @@ type Event struct {
 	Plan      *core.MissionPlan
 	StepIndex int
 	StepTotal int
+
+	// TaskID identifies the subagent a tool/subagent event belongs to.
+	// Empty for events originating from the primary agent loop.
+	TaskID   string
+	TaskName string
+
+	// Todos carries the updated task list for EvTodos events.
+	Todos []Todo
+
+	// Duration carries how long a completed unit of work took (subagent or
+	// nested tool call).
+	Duration time.Duration
+}
+
+// emit delivers an event without ever blocking the caller. Progress events are
+// advisory: dropping one when the consumer is slow is always preferable to
+// stalling a worker goroutine or deadlocking a run. A nil channel is a no-op.
+func emit(events chan<- Event, ev Event) {
+	if events == nil {
+		return
+	}
+	select {
+	case events <- ev:
+	default:
+	}
+}
+
+// bindEventSink routes events emitted by nested workers (subagents) back into
+// the active run's event stream. The returned func must be called before the
+// events channel is closed so no worker can write to a closed channel.
+func (o *Orchestrator) bindEventSink(events chan<- Event) func() {
+	if o.tools == nil {
+		return func() {}
+	}
+	o.tools.SetEventSink(func(ev Event) { emit(events, ev) })
+	return func() { o.tools.SetEventSink(nil) }
 }
 
 // Orchestrator is the DrogonClaw agent — a hand-rolled ReAct loop.
@@ -462,7 +510,7 @@ func (o *Orchestrator) GetSubagents() *SubagentManager {
 // ExecuteParallelTasks runs multiple independent tasks concurrently and merges
 // the results. This is the primary way to speed up recon and scanning.
 func (o *Orchestrator) ExecuteParallelTasks(ctx context.Context, tasks []SubagentTask, events chan<- Event) string {
-	results := o.subagents.ExecuteParallel(ctx, tasks, events)
+	results := o.subagents.ExecuteParallel(ctx, tasks, func(ev Event) { emit(events, ev) })
 	return FormatResultsForLLM(results)
 }
 
@@ -476,6 +524,9 @@ func (o *Orchestrator) NewSession() {
 	o.history = nil
 	if o.actions != nil {
 		o.actions.Clear()
+	}
+	if o.tools != nil && o.tools.Todos() != nil {
+		o.tools.Todos().Set(nil)
 	}
 }
 
@@ -511,6 +562,7 @@ func (o *Orchestrator) Resume(ctx context.Context, events chan<- Event) error {
 // The caller must close or drain the channel.
 func (o *Orchestrator) Execute(ctx context.Context, userMsg string, events chan<- Event) error {
 	defer close(events)
+	defer o.bindEventSink(events)()
 
 	// Bound the whole run so a blocked tool, an unanswered approval gate, or a
 	// looping model cannot hang the session indefinitely.
@@ -523,6 +575,11 @@ func (o *Orchestrator) Execute(ctx context.Context, userMsg string, events chan<
 
 	o.resetRunState()
 
+	// Task-list bookkeeping for the opencode-style todo workflow: the reminder
+	// fires at most once per run, and only when the list was actually in use.
+	todoUsedThisRun := false
+	todoNudged := false
+
 	// 1. Mission Planning Phase
 	events <- Event{Type: EvThinking, Content: "Analyzing objective and generating execution plan..."}
 	plan, err := o.missionPlanner.GeneratePlan(ctx, userMsg)
@@ -534,6 +591,18 @@ func (o *Orchestrator) Execute(ctx context.Context, userMsg string, events chan<
 		}
 		if o.actions != nil {
 			o.actions.SetPlan(planLines)
+		}
+		// Seed the live task list from the plan so the operator sees progress
+		// from the first moment (opencode-style); the model then maintains it
+		// through todo_write as work completes.
+		if o.tools != nil && o.tools.Todos() != nil && len(plan.Steps) > 0 {
+			seeded := make([]Todo, 0, len(plan.Steps))
+			for _, step := range plan.Steps {
+				seeded = append(seeded, Todo{Content: step.Action, Status: TodoPending, ActiveForm: step.Action})
+			}
+			o.tools.Todos().Set(seeded)
+			todoUsedThisRun = true
+			events <- Event{Type: EvTodos, Todos: seeded, Content: "Mission plan seeded as task list"}
 		}
 		events <- Event{Type: EvToken, Content: fmt.Sprintf("```\n[MISSION PLAN GENERATED]\nObjective: %s\nSteps:\n%s\n```\n\n", plan.Objective, strings.Join(planLines, "\n"))}
 	} else {
@@ -565,6 +634,12 @@ func (o *Orchestrator) Execute(ctx context.Context, userMsg string, events chan<
 
 	messages := BuildMessages(o.sysPrompt, combinedCtx, o.history, userMsg)
 
+	// systemPrefixLen tracks how many leading system messages BuildMessages
+	// + plan injection contributed. Required for error-recovery slicing below.
+	systemPrefixLen := 1
+	if combinedCtx != "" {
+		systemPrefixLen++
+	}
 	// Inject mission plan into context so the LLM can follow it
 	if err == nil && plan != nil && plan.IsValidMission && len(plan.Steps) > 0 {
 		var planBlock strings.Builder
@@ -574,10 +649,11 @@ func (o *Orchestrator) Execute(ctx context.Context, userMsg string, events chan<
 				i+1, step.Status, step.Action, step.TargetAssetID, step.ExpectedOutcome))
 		}
 		planBlock.WriteString("--- END MISSION PLAN ---\n")
-		planBlock.WriteString("Track your progress through these steps. Mark steps complete as you verify outcomes.\n")
+		planBlock.WriteString("Maintain this plan with todo_write: mark the current step in_progress before starting it, and mark it completed immediately after verifying the outcome.\n")
 		messages = append(messages[:1], append([]openai.ChatCompletionMessageParamUnion{
 			openai.SystemMessage(planBlock.String()),
 		}, messages[1:]...)...)
+		systemPrefixLen++
 	}
 
 	// Track this turn in history so recovery resumes with context instead of
@@ -635,12 +711,9 @@ func (o *Orchestrator) Execute(ctx context.Context, userMsg string, events chan<
 			}
 			// Preserve this turn's conversation state so a follow-up like
 			// "continue" resumes with context instead of feeling like a new run.
-			startIdx := 1
-			if memoryCtx != "" {
-				startIdx = 2
-			}
-			if len(messages) > startIdx+historyLen {
-				o.history = append(o.history, messages[startIdx+historyLen:]...)
+			// Use outer systemPrefixLen (accounts for plan injection).
+			if len(messages) > systemPrefixLen+historyLen {
+				o.history = append(o.history, messages[systemPrefixLen+historyLen:]...)
 				o.retainHistory()
 			}
 			if o.actions != nil {
@@ -648,6 +721,12 @@ func (o *Orchestrator) Execute(ctx context.Context, userMsg string, events chan<
 			}
 			events <- Event{Type: EvError, Content: fmt.Sprintf("LLM error: %v", err)}
 			return err
+		}
+
+		// Surface model reasoning when the provider exposes it, so the
+		// operator can watch the agent think (opencode-style thinking block).
+		if strings.TrimSpace(resp.Reasoning) != "" {
+			events <- Event{Type: EvReasoning, Content: resp.Reasoning}
 		}
 
 		// Append assistant message to history
@@ -718,6 +797,20 @@ func (o *Orchestrator) Execute(ctx context.Context, userMsg string, events chan<
 				o.retainHistory()
 				deferralNudged = true
 				continue
+			}
+
+			// opencode-style reminder: never stop while the task list still has
+			// open items — finish them or explicitly close them out first.
+			if !todoNudged && todoUsedThisRun && o.tools != nil && o.tools.Todos() != nil {
+				if done, inProgress, pending := o.tools.Todos().Counts(); inProgress > 0 || pending > 0 {
+					open := inProgress + pending
+					nudge := fmt.Sprintf("[SYSTEM] Your task list still shows %d open item(s) (%d completed, %d in progress, %d pending). If the mission is complete, call todo_write to mark finished items completed; otherwise continue with the next pending item now — do not stop with open todos.", open, done, inProgress, pending)
+					messages = append(messages, openai.UserMessage(nudge))
+					o.history = append(o.history, openai.UserMessage(nudge))
+					o.retainHistory()
+					todoNudged = true
+					continue
+				}
 			}
 
 			// Grounding: deterministically cross-check the final answer's
@@ -815,7 +908,32 @@ func (o *Orchestrator) Execute(ctx context.Context, userMsg string, events chan<
 			}
 
 			result := o.tools.Execute(ctx, tc.Function.Name, tc.Function.Arguments)
+
+			// Human-in-the-Loop: a suspended action is not a failure and not a
+			// success. Wait for the decision, then actually execute the approved
+			// action exactly once before the model sees the result.
+			if strings.Contains(result, "[HitL_SUSPENDED]") {
+				events <- Event{Type: EvStatus, Content: "Agent execution suspended. Awaiting human approval..."}
+				if err := core.GlobalHitL.Wait(ctx); err != nil {
+					if o.actions != nil {
+						o.actions.Finish("interrupted", err.Error())
+					}
+					return err
+				}
+				ans := core.GlobalHitL.ConsumeAnswer()
+				if core.ApprovalAnswerApproved(ans) {
+					events <- Event{Type: EvStatus, Content: "Approval received. Executing approved action..."}
+					result = o.tools.Execute(core.WithApproval(ctx), tc.Function.Name, tc.Function.Arguments)
+				} else {
+					result = "[Skipped] Operator declined this action; it was not executed."
+					events <- Event{Type: EvStatus, Content: "Operator declined. Action skipped."}
+				}
+			}
+
 			toolsExecutedThisRun++
+			if tc.Function.Name == "todo_write" {
+				todoUsedThisRun = true
+			}
 			o.recordToolCall(tc.Function.Name, tc.Function.Arguments)
 			o.appendToolEvidence(tc.Function.Name, result)
 			if !isFastPhaseTool(tc.Function.Name) {
@@ -859,25 +977,6 @@ func (o *Orchestrator) Execute(ctx context.Context, userMsg string, events chan<
 			messages = append(messages, openai.ToolMessage(tc.ID, sanitizedResult))
 			o.history = append(o.history, openai.ToolMessage(tc.ID, sanitizedResult))
 			o.retainHistory()
-
-			if strings.Contains(result, "[HitL_SUSPENDED]") {
-				events <- Event{Type: EvStatus, Content: "Agent execution suspended. Awaiting human approval..."}
-
-				// Block on the approval event rather than consuming a CPU core while waiting.
-				if err := core.GlobalHitL.Wait(ctx); err != nil {
-					if o.actions != nil {
-						o.actions.Finish("interrupted", err.Error())
-					}
-					return err
-				}
-
-				// Once answered, inject the answer into the loop context as if the tool returned it
-				ans := core.GlobalHitL.ConsumeAnswer()
-				messages = append(messages, openai.UserMessage(fmt.Sprintf("Human-in-the-loop response: %s", ans)))
-				o.history = append(o.history, openai.UserMessage(fmt.Sprintf("Human-in-the-loop response: %s", ans)))
-				o.retainHistory()
-				events <- Event{Type: EvStatus, Content: "Approval received. Resuming execution..."}
-			}
 
 			if simpleQuery && (tc.Function.Name == "shell_execute" || tc.Function.Name == "nmap") {
 				shellCalls++
@@ -936,6 +1035,8 @@ func (o *Orchestrator) ExecuteChat(ctx context.Context, userMsg string, events c
 	// For chat we want streaming — more responsive feel
 	finalContent, err := o.provider.StreamFinal(ctx, messages, func(token string) {
 		events <- Event{Type: EvToken, Content: token}
+	}, func(reasoning string) {
+		events <- Event{Type: EvReasoning, Content: reasoning}
 	})
 	if err != nil {
 		events <- Event{Type: EvError, Content: fmt.Sprintf("Chat error: %v", err)}

@@ -118,3 +118,52 @@ func TestHandleSlashCommandAliasesResolveToSameEntry(t *testing.T) {
 		}
 	}
 }
+
+func TestModelCommandHasSingleName(t *testing.T) {
+	var matches []slashCommand
+	for _, c := range slashCommands {
+		if c.matches("/models") || c.matches("/model") {
+			matches = append(matches, c)
+		}
+	}
+	if len(matches) != 1 {
+		t.Fatalf("expected exactly one model command, got %d", len(matches))
+	}
+	if !matches[0].matches("/models") {
+		t.Fatal("/models must be the canonical model command")
+	}
+	if matches[0].matches("/model") {
+		t.Fatal("/model must not be a registered alias — /models is the single entry point")
+	}
+}
+
+func TestMouseCommandRegisteredAndRouterRemoved(t *testing.T) {
+	seen := make(map[string]bool)
+	for _, c := range slashCommands {
+		for _, n := range c.names {
+			seen[n] = true
+		}
+	}
+	if !seen["/mouse"] {
+		t.Error("registry missing /mouse")
+	}
+	if seen["/router"] {
+		t.Error("/router must not be registered (was a mock)")
+	}
+	if seen["/rate"] {
+		t.Error("/rate must not be registered (pointed at the /router mock)")
+	}
+}
+
+func TestConfigSetAutopilotRejectsUnknownValue(t *testing.T) {
+	m := &Model{}
+	before := len(m.lines)
+	m, _ = m.handleConfigSet("AUTOPILOT", "banana")
+	if m.autopilot {
+		t.Fatal("invalid value must not flip autopilot")
+	}
+	added := strings.Join(m.lines[before:], "\n")
+	if !strings.Contains(added, "Invalid value") {
+		t.Fatalf("invalid value must produce feedback, got %q", added)
+	}
+}

@@ -22,7 +22,7 @@ func TestOrchestrator_StartEngagement(t *testing.T) {
 	if eng.Status != PhaseRecon {
 		t.Errorf("Expected initial status to be RECONNAISSANCE, got %s", eng.Status)
 	}
-	
+
 	if _, ok := orch.ActiveEngagements[eng.ID]; !ok {
 		t.Errorf("Expected engagement to be stored in orchestrator")
 	}
@@ -95,8 +95,11 @@ func TestOrchestrator_ExecuteLifecycle_WithSandbox(t *testing.T) {
 		t.Fatalf("Orchestrator Execute failed: %v", err)
 	}
 
-	if eng.Status != PhaseComplete {
-		t.Errorf("Expected final status to be COMPLETE with sandbox, got %s", eng.Status)
+	if eng.Status != PhaseNeedsHuman {
+		t.Errorf("Expected final status to be NEEDS_HUMAN (no live exploitation wired), got %s", eng.Status)
+	}
+	if counts := eng.Graph.LabelCounts(); counts[memory.LabelVulnerability] != 0 {
+		t.Errorf("Expected no fabricated vulnerabilities, got %d", counts[memory.LabelVulnerability])
 	}
 	if eng.EndTime.IsZero() {
 		t.Errorf("Expected EndTime to be set")

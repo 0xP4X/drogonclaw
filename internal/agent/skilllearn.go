@@ -23,20 +23,20 @@ import (
 
 // LearnedSkill represents a discovered attack pattern from a successful execution.
 type LearnedSkill struct {
-	ID          string            `json:"id"`
-	Name        string            `json:"name"`
-	Category    string            `json:"category"` // "recon", "exploit", "privesc", "enum", "web"
-	Tool        string            `json:"tool"`
-	Args        map[string]any    `json:"args,omitempty"`
-	Target      string            `json:"target_pattern"` // e.g., "wordpress", "apache", "ssh"
-	Findings    []string          `json:"findings"`
-	Description string            `json:"description"`
-	Tags        []string          `json:"tags"`
-	SuccessCount int              `json:"success_count"`
-	FailCount   int               `json:"fail_count"`
-	LastUsed    time.Time         `json:"last_used"`
-	CreatedAt   time.Time         `json:"created_at"`
-	UpdatedAt   time.Time         `json:"updated_at"`
+	ID           string         `json:"id"`
+	Name         string         `json:"name"`
+	Category     string         `json:"category"` // "recon", "exploit", "privesc", "enum", "web"
+	Tool         string         `json:"tool"`
+	Args         map[string]any `json:"args,omitempty"`
+	Target       string         `json:"target_pattern"` // e.g., "wordpress", "apache", "ssh"
+	Findings     []string       `json:"findings"`
+	Description  string         `json:"description"`
+	Tags         []string       `json:"tags"`
+	SuccessCount int            `json:"success_count"`
+	FailCount    int            `json:"fail_count"`
+	LastUsed     time.Time      `json:"last_used"`
+	CreatedAt    time.Time      `json:"created_at"`
+	UpdatedAt    time.Time      `json:"updated_at"`
 }
 
 // SkillLearner tracks successful attacks and extracts reusable patterns.

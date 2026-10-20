@@ -32,43 +32,43 @@ const (
 // Timeline styles
 var (
 	TimelineTimeStyle = lipgloss.NewStyle().
-		Foreground(ColorDim).
-		Width(8)
+				Foreground(ColorDim).
+				Width(8)
 
 	TimelineToolStyle = lipgloss.NewStyle().
-		Foreground(ColorCyan).
-		Bold(true)
+				Foreground(ColorCyan).
+				Bold(true)
 
 	TimelineArgsStyle = lipgloss.NewStyle().
-		Foreground(ColorMuted).
-		Italic(true)
+				Foreground(ColorMuted).
+				Italic(true)
 
 	TimelineSuccessStyle = lipgloss.NewStyle().
-		Foreground(ColorSuccess).
-		Bold(true)
+				Foreground(ColorSuccess).
+				Bold(true)
 
 	TimelineErrorStyle = lipgloss.NewStyle().
-		Foreground(ColorDanger).
-		Bold(true)
+				Foreground(ColorDanger).
+				Bold(true)
 
 	TimelineFindingStyle = lipgloss.NewStyle().
-		Foreground(ColorGold).
-		Bold(true)
+				Foreground(ColorGold).
+				Bold(true)
 
 	TimelineVulnStyle = lipgloss.NewStyle().
-		Foreground(ColorDanger).
-		Bold(true)
+				Foreground(ColorDanger).
+				Bold(true)
 
 	TimelineCredStyle = lipgloss.NewStyle().
-		Foreground(ColorWarning).
-		Bold(true)
+				Foreground(ColorWarning).
+				Bold(true)
 
 	TimelineFlagStyle = lipgloss.NewStyle().
-		Foreground(ColorSuccess).
-		Bold(true)
+				Foreground(ColorSuccess).
+				Bold(true)
 
 	TimelineInfoStyle = lipgloss.NewStyle().
-		Foreground(ColorAccent)
+				Foreground(ColorAccent)
 )
 
 // renderTimeline renders the execution timeline in the viewport

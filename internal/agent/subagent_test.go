@@ -1,6 +1,8 @@
 package agent
 
 import (
+	"fmt"
+	"strings"
 	"testing"
 	"time"
 )
@@ -22,6 +24,12 @@ func TestStandardReconTasks(t *testing.T) {
 	ids := make(map[string]bool)
 	for _, task := range tasks {
 		ids[task.ID] = true
+		if task.Tool == "run_subfinder" {
+			if task.Args["domain"] != "10.0.0.1" {
+				t.Errorf("Task %s must pass domain, got %v", task.ID, task.Args)
+			}
+			continue
+		}
 		if task.Args["target"] != "10.0.0.1" {
 			t.Errorf("Task %s has wrong target: %v", task.ID, task.Args["target"])
 		}
@@ -71,6 +79,43 @@ func TestFormatResultsForLLM(t *testing.T) {
 	output := FormatResultsForLLM(results)
 	if output == "" {
 		t.Error("Expected non-empty output")
+	}
+}
+
+func TestFormatResultsForLLMReportsFailure(t *testing.T) {
+	results := []SubagentResult{
+		{TaskID: "scan1", Tool: "nmap", Output: "[nmap Error] command not found", Error: fmt.Errorf("[nmap Error] command not found")},
+		{TaskID: "scan2", Tool: "httpx", Output: "[httpx Error] not installed", Error: fmt.Errorf("[httpx Error] not installed")},
+	}
+	output := FormatResultsForLLM(results)
+	if !strings.Contains(output, "[FAILED]") {
+		t.Fatalf("failed tasks must not be reported as SUCCESS: %s", output)
+	}
+	if strings.Contains(output, "[SUCCESS]") {
+		t.Fatalf("no task succeeded, yet output claims SUCCESS: %s", output)
+	}
+}
+
+func TestSubagentTaskErrorDetectsToolFailure(t *testing.T) {
+	if err := subagentTaskError("[nmap Error] command not found"); err == nil {
+		t.Fatal("expected tool error string to become an error")
+	}
+	if err := subagentTaskError("80/tcp open http"); err != nil {
+		t.Fatalf("clean output should not be an error: %v", err)
+	}
+}
+
+func TestDomainFromTarget(t *testing.T) {
+	cases := map[string]string{
+		"https://www.example.com:8443/path?q=1": "www.example.com",
+		"example.com":                           "example.com",
+		"*.example.com":                         "example.com",
+		"10.0.0.1":                              "10.0.0.1",
+	}
+	for in, want := range cases {
+		if got := domainFromTarget(in); got != want {
+			t.Errorf("domainFromTarget(%q) = %q, want %q", in, got, want)
+		}
 	}
 }
 

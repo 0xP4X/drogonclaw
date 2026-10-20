@@ -179,16 +179,20 @@ func buildGoal(ch Challenge) string {
 	return b.String()
 }
 
-// scanEvents consumes orchestrator events and detects the flag.
+// scanEvents consumes orchestrator events and detects the flag only in real
+// tool output. Model text (EvToken/EvDone/EvStatus) and tool arguments are
+// model-authored and must never count as a solve.
 func scanEvents(events <-chan agent.Event, ch Challenge) (bool, string, int) {
 	turns := 0
 	for ev := range events {
 		if ev.Type == agent.EvToolStart {
 			turns++
 		}
-		text := ev.Content + "\n" + ev.Result + "\n" + ev.Tool + ":" + ev.Args
-		if f := ch.findFlag(text); f != "" {
-			return true, f, turns
+		switch ev.Type {
+		case agent.EvToolDone, agent.EvSubagentDone:
+			if f := ch.findFlag(ev.Result); f != "" {
+				return true, f, turns
+			}
 		}
 	}
 	return false, "", turns
