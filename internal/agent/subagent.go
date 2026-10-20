@@ -293,16 +293,26 @@ func FormatResultsForLLM(results []SubagentResult) string {
 		return ""
 	}
 
-	var sb strings.Builder
-	sb.WriteString(fmt.Sprintf("PARALLEL EXECUTION RESULTS (%d tasks completed):\n\n", len(results)))
+	succeeded := 0
+	for _, r := range results {
+		if r.Error == nil && strings.TrimSpace(r.Output) != "" {
+			succeeded++
+		}
+	}
 
+	var sb strings.Builder
+	sb.WriteString(fmt.Sprintf("PARALLEL EXECUTION RESULTS (%d/%d tasks succeeded):\n\n", succeeded, len(results)))
+
+	failedIDs := make([]string, 0)
 	for _, r := range results {
 		status := "SUCCESS"
 		switch {
 		case r.Error != nil:
 			status = "FAILED"
+			failedIDs = append(failedIDs, r.TaskID)
 		case strings.TrimSpace(r.Output) == "":
 			status = "EMPTY"
+			failedIDs = append(failedIDs, r.TaskID)
 		}
 		sb.WriteString(fmt.Sprintf("─── %s [%s] (%s) ───\n", r.TaskID, status, r.Duration.Round(time.Second)))
 		sb.WriteString(r.Output)
@@ -310,6 +320,12 @@ func FormatResultsForLLM(results []SubagentResult) string {
 			sb.WriteString(fmt.Sprintf("\nError: %v", r.Error))
 		}
 		sb.WriteString("\n\n")
+	}
+
+	if succeeded > 0 && succeeded < len(results) {
+		sb.WriteString(fmt.Sprintf("[SYSTEM HINT] Partial success — reuse the successful outputs above. Re-run ONLY the failed tasks (%s); never re-dispatch the full batch.\n", strings.Join(failedIDs, ", ")))
+	} else if succeeded == 0 {
+		sb.WriteString("[SYSTEM HINT] All tasks failed — change approach instead of repeating the same batch.\n")
 	}
 
 	return sb.String()

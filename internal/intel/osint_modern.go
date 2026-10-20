@@ -108,11 +108,18 @@ func parseURLScanSearch(domain string, body []byte) (*OSINTResult, error) {
 }
 
 func WaybackLookup(domain string) (*OSINTResult, error) {
+	return WaybackLookupLimit(domain, 0)
+}
+
+func WaybackLookupLimit(domain string, limit int) (*OSINTResult, error) {
 	domain = strings.ToLower(strings.TrimSpace(domain))
 	if domain == "" {
 		return nil, fmt.Errorf("domain is required")
 	}
-	endpoint := fmt.Sprintf("https://web.archive.org/cdx/search/cdx?url=%s&matchType=domain&output=json&collapse=urlkey&fl=original,timestamp,statuscode&limit=4000", url.QueryEscape(domain))
+	if limit <= 0 || limit > 4000 {
+		limit = 4000
+	}
+	endpoint := fmt.Sprintf("https://web.archive.org/cdx/search/cdx?url=%s&matchType=domain&output=json&collapse=urlkey&fl=original,timestamp,statuscode&limit=%d", url.QueryEscape(domain), limit)
 	resp, err := httpClient.Do(mustGET(endpoint))
 	if err != nil {
 		return nil, fmt.Errorf("wayback request failed: %w", err)

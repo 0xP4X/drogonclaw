@@ -94,6 +94,38 @@ func TestFormatResultsForLLMReportsFailure(t *testing.T) {
 	if strings.Contains(output, "[SUCCESS]") {
 		t.Fatalf("no task succeeded, yet output claims SUCCESS: %s", output)
 	}
+	if !strings.Contains(output, "repeating the same batch") {
+		t.Fatalf("all-failed output must steer away from repeating the batch: %s", output)
+	}
+}
+
+func TestFormatResultsForLLMPartialSuccess(t *testing.T) {
+	results := []SubagentResult{
+		{TaskID: "dns", Tool: "osint_dns", Output: "A 1.2.3.4", Duration: time.Second},
+		{TaskID: "whois", Tool: "osint_whois", Output: "[WHOIS Error] RDAP unavailable", Error: fmt.Errorf("[WHOIS Error] RDAP unavailable")},
+	}
+	output := FormatResultsForLLM(results)
+	if !strings.Contains(output, "1/2 tasks succeeded") {
+		t.Fatalf("header must show partial success: %s", output)
+	}
+	if !strings.Contains(output, "Re-run ONLY the failed tasks (whois)") {
+		t.Fatalf("partial output must steer retry to failed task only: %s", output)
+	}
+}
+
+func TestLookupRecentWithinSubagentWindow(t *testing.T) {
+	r := &ToolRegistry{recentCommands: make(map[string]recentCmd)}
+	r.rememberCommand("parallel:test", "cached")
+	if got, ok := r.lookupRecentWithin("parallel:test", subagentDedupWindow); !ok || got != "cached" {
+		t.Fatalf("expected cached result within window, got %q ok=%v", got, ok)
+	}
+	if _, ok := r.lookupRecentWithin("parallel:test", 0); ok {
+		t.Fatal("zero window must never hit cache")
+	}
+	r.recentCommands["parallel:old"] = recentCmd{result: "stale", executed: time.Now().Add(-3 * time.Minute)}
+	if _, ok := r.lookupRecentWithin("parallel:old", subagentDedupWindow); ok {
+		t.Fatal("entries older than the subagent window must not hit cache")
+	}
 }
 
 func TestSubagentTaskErrorDetectsToolFailure(t *testing.T) {
