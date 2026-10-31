@@ -1065,10 +1065,49 @@ func (m *Model) appendLine(raw string) {
 	m.updateViewportContent()
 }
 
-func (m Model) renderAgentResponseString(content string) string {
-	clean := stripXMLTags(content)
+func normalizeAgentResponse(content string) string {
+	clean := strings.TrimSpace(stripXMLTags(content))
+	if clean == "" {
+		return ""
+	}
 
-	rendered, err := m.mdRenderer.Render(strings.TrimRight(clean, "\n"))
+	lines := strings.Split(clean, "\n")
+	out := make([]string, 0, len(lines))
+	inCodeBlock := false
+	blankRun := 0
+	for _, line := range lines {
+		trimmed := strings.TrimSpace(line)
+		if strings.HasPrefix(trimmed, "```") {
+			inCodeBlock = !inCodeBlock
+			blankRun = 0
+			out = append(out, strings.TrimRight(line, " \t"))
+			continue
+		}
+		if inCodeBlock {
+			out = append(out, strings.TrimRight(line, " \t"))
+			continue
+		}
+		if trimmed == "" {
+			blankRun++
+			if blankRun > 1 {
+				continue
+			}
+			out = append(out, "")
+			continue
+		}
+		blankRun = 0
+		out = append(out, strings.TrimRight(line, " \t"))
+	}
+	return strings.TrimSpace(strings.Join(out, "\n"))
+}
+
+func (m Model) renderAgentResponseString(content string) string {
+	clean := normalizeAgentResponse(content)
+	if clean == "" {
+		return ""
+	}
+
+	rendered, err := m.mdRenderer.Render(clean)
 	if err != nil || rendered == "" {
 		lines := strings.Split(strings.TrimRight(clean, "\n"), "\n")
 		var processed []string
