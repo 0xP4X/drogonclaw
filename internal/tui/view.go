@@ -1416,7 +1416,6 @@ func renderHelp() string {
 		{"PgUp/Dn", "Page scroll"},
 		{"Tab", "Accept command suggestion"},
 		{"Enter", "Submit"},
-		{"F8", "Toggle mouse capture (on by default; off enables native selection)"},
 	}
 	for _, k := range keyboard {
 		pad := strings.Repeat(" ", max(1, 22-len(k.cmd)))

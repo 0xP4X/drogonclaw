@@ -5,6 +5,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/0xP4X/drogonclaw-go/internal/config"
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/lipgloss"
 	"github.com/muesli/termenv"
@@ -17,50 +18,30 @@ func msgTypeName(cmd tea.Cmd) string {
 	return fmt.Sprintf("%T", cmd())
 }
 
-func TestF8TogglesMouseCapture(t *testing.T) {
-	m := &Model{mouseClicks: true}
-	if !m.mouseClicks {
-		t.Fatal("mouse capture must default to on so text can be selected without pressing F8")
-	}
-
-	next, cmd := m.Update(keyMsg(t, "f8"))
-	m = next.(*Model)
-	if m.mouseClicks {
-		t.Fatal("first F8 must hand the mouse back to the terminal")
-	}
-	if name := msgTypeName(cmd); !strings.Contains(name, "disableMouse") {
-		t.Fatalf("disable must be broadcast to the terminal, got %s", name)
-	}
-
-	next, cmd = m.Update(keyMsg(t, "f8"))
-	m = next.(*Model)
-	if !m.mouseClicks {
-		t.Fatal("second F8 must re-enable mouse capture")
-	}
-	if name := msgTypeName(cmd); !strings.Contains(name, "enableMouseCellMotion") {
-		t.Fatalf("enable must be broadcast to the terminal, got %s", name)
-	}
-	if !strings.Contains(strings.Join(m.lines, "\n"), "Mouse capture ON") {
-		t.Fatalf("operator feedback missing: %q", strings.Join(m.lines, "\n"))
+func TestInitEnablesMouseCapture(t *testing.T) {
+	m := Model{mouseClicks: true, cfg: config.Get()}
+	if name := msgTypeName(m.Init()); !strings.Contains(name, "BatchMsg") {
+		t.Fatalf("startup must include mouse capture command, got %s", name)
 	}
 }
 
-func TestMouseCommandMatchesF8(t *testing.T) {
+func TestMouseCaptureCannotBeDisabled(t *testing.T) {
 	m := &Model{mouseClicks: true}
-	cmd := m.runSlashCommandByName("/mouse")
-	if m.mouseClicks {
-		t.Fatal("/mouse must disable mouse capture from the default-on state")
+	next, cmd := m.Update(keyMsg(t, "f8"))
+	m = next.(*Model)
+	if !m.mouseClicks {
+		t.Fatal("F8 must not disable mandatory mouse capture")
 	}
-	if name := msgTypeName(cmd); !strings.Contains(name, "disableMouse") {
-		t.Fatalf("/mouse must broadcast disable to the terminal, got %s", name)
+	if cmd != nil {
+		t.Fatalf("F8 must not send a terminal mouse command, got %s", msgTypeName(cmd))
 	}
 
 	cmd = m.runSlashCommandByName("/mouse")
 	if !m.mouseClicks {
-		t.Fatal("/mouse must re-enable mouse capture on second invocation")
+		t.Fatal("/mouse must not disable mandatory mouse capture")
 	}
-	if name := msgTypeName(cmd); !strings.Contains(name, "enableMouseCellMotion") {
-		t.Fatalf("/mouse must broadcast enable to the terminal, got %s", name)
+	if cmd != nil {
+		t.Fatalf("/mouse must not send a terminal mouse command, got %s", msgTypeName(cmd))
 	}
 }
 

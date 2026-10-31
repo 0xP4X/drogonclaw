@@ -137,15 +137,15 @@ func TestModelCommandHasSingleName(t *testing.T) {
 	}
 }
 
-func TestMouseCommandRegisteredAndRouterRemoved(t *testing.T) {
+func TestMouseCommandRemovedAndRouterRemoved(t *testing.T) {
 	seen := make(map[string]bool)
 	for _, c := range slashCommands {
 		for _, n := range c.names {
 			seen[n] = true
 		}
 	}
-	if !seen["/mouse"] {
-		t.Error("registry missing /mouse")
+	if seen["/mouse"] {
+		t.Error("/mouse must not be registered when mouse capture is mandatory")
 	}
 	if seen["/router"] {
 		t.Error("/router must not be registered (was a mock)")

@@ -656,14 +656,6 @@ func uiCommands() []slashCommand {
 				return m, nil
 			},
 		},
-		{
-			names:    []string{"/mouse"},
-			category: catUI,
-			desc:     "Toggle mouse capture: click UI vs select & copy text (F8)",
-			run: func(m *Model, _ string) (*Model, tea.Cmd) {
-				return m.toggleMouseClicks()
-			},
-		},
 	}
 }
 
