@@ -238,6 +238,9 @@ func New(
 		startTime:   time.Now(),
 		showSidebar: true,
 		modelName:   cfg.GetModel(),
+		// Mouse capture starts on so drag-select copies from the output
+		// without pressing F8 first. F8 and /mouse still flip it off.
+		mouseClicks: true,
 	}
 	m.initSubagentState()
 
@@ -247,6 +250,12 @@ func New(
 func (m Model) Init() tea.Cmd {
 	var cmds []tea.Cmd
 	cmds = append(cmds, m.spinner.Tick, textarea.Blink, tea.SetWindowTitle("DrogonClaw"))
+
+	// mouseClicks is set at construction; the terminal only starts reporting
+	// mouse events once this command is returned from Init.
+	if m.mouseClicks {
+		cmds = append(cmds, tea.EnableMouseCellMotion)
+	}
 
 	// Show welcome banner if no provider has been configured yet.
 	// GetProvider() defaults to "openrouter" so we must check the raw key.
@@ -381,7 +390,7 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 
 		// Ctrl+Y copies conversation (replaces F2)
 		if msg.String() == "ctrl+y" {
-			m.appendLine(m.copyConversation())
+			m.copyConversation()
 			return m, nil
 		}
 
@@ -1167,11 +1176,11 @@ func (m *Model) runSlashCommandByName(name string) tea.Cmd {
 	return nil
 }
 
-// toggleMouseClicks flips terminal mouse reporting. With capture OFF (the
-// default, matching opencode) the terminal owns the mouse: drag to select and
-// copy text like in any shell. With capture ON the TUI receives clicks, wheel
-// events, and hover used by the picker/sidebar — native selection then needs
-// Shift+drag in most terminals.
+// toggleMouseClicks flips terminal mouse reporting. With capture ON (the
+// default) the TUI receives clicks, wheel events, and hover used by the
+// picker/sidebar — native selection then needs Shift+drag in most terminals.
+// With capture OFF the terminal owns the mouse: drag to select and copy text
+// like in any shell. F8 toggles between the two modes.
 func (m *Model) toggleMouseClicks() (*Model, tea.Cmd) {
 	m.mouseClicks = !m.mouseClicks
 	if m.mouseClicks {
@@ -1195,6 +1204,6 @@ func (m *Model) listThemes() tea.Cmd {
 }
 
 func (m *Model) exportSession() tea.Cmd {
-	m.appendLine(m.copyConversation())
+	m.copyConversation()
 	return nil
 }

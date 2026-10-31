@@ -1,7 +1,6 @@
 package tui
 
 import (
-	"fmt"
 	"strings"
 
 	tea "github.com/charmbracelet/bubbletea"
@@ -152,12 +151,7 @@ func (m *Model) handleViewportMouse(msg tea.MouseMsg) bool {
 		if strings.TrimSpace(text) == "" {
 			return true
 		}
-		lines := strings.Count(text, "\n") + 1
-		if copyToClipboard(text) {
-			m.appendLine(InfoStyle.Render(fmt.Sprintf("  [copy] Copied %d line(s) to clipboard", lines)))
-		} else {
-			m.appendLine(InfoStyle.Render("  [copy] No clipboard tool found (xclip / xsel / wl-clipboard)"))
-		}
+		copyToClipboard(text)
 		return true
 	}
 	return false

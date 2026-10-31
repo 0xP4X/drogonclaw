@@ -124,6 +124,15 @@ func renderConfigSummary(r configReader) string {
 	sb.WriteString("\n")
 	sb.WriteString(row("Model", r.GetModel()))
 	sb.WriteString("\n")
+	toolset := strings.ToLower(strings.TrimSpace(r.GetString("TOOLSET")))
+	switch toolset {
+	case "arsenal", "full", "classic":
+		toolset = "arsenal (wrappers)"
+	default:
+		toolset = "coder (shell + files)"
+	}
+	sb.WriteString(row("Toolset", toolset))
+	sb.WriteString("\n")
 
 	if strings.EqualFold(r.GetProvider(), providerOllama) {
 		sb.WriteString(row("Endpoint", r.GetString("OLLAMA_BASE_URL")))

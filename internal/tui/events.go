@@ -392,11 +392,57 @@ func sanitizeToolOutputLines(result string) []string {
 	}
 
 	lines := strings.Split(result, "\n")
-	if len(lines) > 200 {
-		truncated := append(lines[:180], fmt.Sprintf("... (%d additional lines hidden)", len(lines)-180))
-		return truncated
+	var kept []string
+	blankRun := 0
+	for _, line := range lines {
+		trimmed := strings.TrimSpace(line)
+		if trimmed == "" {
+			blankRun++
+			if blankRun > 2 {
+				continue
+			}
+			kept = append(kept, "")
+			continue
+		}
+		blankRun = 0
+		lower := strings.ToLower(trimmed)
+		if isToolOutputNoise(lower) {
+			continue
+		}
+		kept = append(kept, line)
 	}
-	return lines
+	if len(kept) > 0 && kept[len(kept)-1] == "" {
+		kept = kept[:len(kept)-1]
+	}
+
+	if len(kept) <= 12 {
+		return kept
+	}
+	// Keep the head and tail so the user sees both the start and the
+	// important end of a long scan, with a compact summary line in between.
+	out := make([]string, 0, 13)
+	out = append(out, kept[:8]...)
+	out = append(out, fmt.Sprintf("  … %d lines collapsed (Ctrl+E to view full output)", len(kept)-12))
+	out = append(out, kept[len(kept)-4:]...)
+	return out
+}
+
+// isToolOutputNoise filters progress bars, spinner frames, and other lines that
+// add no information to the transcript.
+func isToolOutputNoise(lower string) bool {
+	for _, marker := range []string{
+		"waiting for tool results", "fetching results", "waiting for results",
+		"[*] pulling", "pulling ", "provisioning", "apt-get update",
+		"[*] provisioning", "command produced no output",
+	} {
+		if strings.Contains(lower, marker) {
+			return true
+		}
+	}
+	if strings.HasPrefix(lower, "\r") || strings.Contains(lower, "\r") {
+		return true
+	}
+	return false
 }
 
 func waitForEvent(events <-chan agent.Event) tea.Cmd {
