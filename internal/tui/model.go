@@ -111,9 +111,6 @@ type Model struct {
 	findings        []string
 	lastFindingsIdx int // tracks how many findings were shown inline on last EvDone
 
-	// mouseClicks mirrors whether the terminal is reporting mouse events to us.
-	// Default false (opencode-style) so native drag-select copy works; F8 or
-	// /mouse enables in-TUI clicks, wheel, Thought toggling, and drag-select copy.
 	mouseClicks bool
 
 	selActive bool
@@ -238,8 +235,6 @@ func New(
 		startTime:   time.Now(),
 		showSidebar: true,
 		modelName:   cfg.GetModel(),
-		// Mouse capture starts on so drag-select copies from the output
-		// without pressing F8 first. F8 and /mouse still flip it off.
 		mouseClicks: true,
 	}
 	m.initSubagentState()
@@ -251,11 +246,6 @@ func (m Model) Init() tea.Cmd {
 	var cmds []tea.Cmd
 	cmds = append(cmds, m.spinner.Tick, textarea.Blink, tea.SetWindowTitle("DrogonClaw"))
 
-	// mouseClicks is set at construction; the terminal only starts reporting
-	// mouse events once this command is returned from Init.
-	if m.mouseClicks {
-		cmds = append(cmds, tea.EnableMouseCellMotion)
-	}
 
 	// Show welcome banner if no provider has been configured yet.
 	// GetProvider() defaults to "openrouter" so we must check the raw key.
@@ -394,11 +384,6 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			return m, nil
 		}
 
-		// F8 toggles mouse capture: off (default) lets the terminal handle
-		// drag-select & copy natively; on enables clicks and wheel.
-		if msg.String() == "f8" {
-			return m.toggleMouseClicks()
-		}
 
 		// Leader key handling
 		if msg.String() == "ctrl+x" {
@@ -1174,21 +1159,6 @@ func (m *Model) runSlashCommandByName(name string) tea.Cmd {
 		}
 	}
 	return nil
-}
-
-// toggleMouseClicks flips terminal mouse reporting. With capture ON (the
-// default) the TUI receives clicks, wheel events, and hover used by the
-// picker/sidebar — native selection then needs Shift+drag in most terminals.
-// With capture OFF the terminal owns the mouse: drag to select and copy text
-// like in any shell. F8 toggles between the two modes.
-func (m *Model) toggleMouseClicks() (*Model, tea.Cmd) {
-	m.mouseClicks = !m.mouseClicks
-	if m.mouseClicks {
-		m.appendLine(InfoStyle.Render("  [🖱] Mouse capture ON — click Thought to toggle, drag output to select & copy; Shift+drag selects natively."))
-		return m, tea.EnableMouseCellMotion
-	}
-	m.appendLine(InfoStyle.Render("  [✋] Mouse capture OFF — drag to select & copy with your terminal. Press F8 to re-enable clicks."))
-	return m, tea.DisableMouse
 }
 
 func (m *Model) listSessions() tea.Cmd {
