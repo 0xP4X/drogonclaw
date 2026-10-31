@@ -308,6 +308,23 @@ func controlsCommands() []slashCommand {
 				return m.handleConfigSet("AUTOPILOT", args)
 			},
 		},
+		{
+			names:    []string{"/toolset"},
+			category: catControls,
+			desc:     "Switch agent interface: coder (shell + files) or arsenal (curated wrappers)",
+			args:     "[coder|arsenal]",
+			run: func(m *Model, args string) (*Model, tea.Cmd) {
+				if strings.TrimSpace(args) == "" {
+					mode := "coder"
+					if m.cfg != nil {
+						mode = m.cfg.GetToolset()
+					}
+					m.appendLine(InfoStyle.Render(fmt.Sprintf("  [i] Toolset: %s — use /toolset coder|arsenal", mode)))
+					return m, nil
+				}
+				return m.handleConfigSet("TOOLSET", args)
+			},
+		},
 	}
 }
 
@@ -362,13 +379,39 @@ func (m *Model) handleConfigSet(key, val string) (*Model, tea.Cmd) {
 	case "THEME":
 		return m.handleThemeCommand(val)
 
+	case "TOOLSET":
+		mode := strings.ToLower(strings.TrimSpace(val))
+		if mode == "full" || mode == "classic" {
+			mode = "arsenal"
+		}
+		if mode != "coder" && mode != "arsenal" {
+			m.appendLine(ErrorStyle.Render("  [✗] TOOLSET must be coder or arsenal"))
+			m.appendLine(HintDescStyle.Render("      coder: shell + file tools (default) · arsenal: curated security wrappers"))
+			return m, nil
+		}
+		m.cfg.Set("TOOLSET", mode)
+		if m.orch != nil {
+			if tools := m.orch.GetTools(); tools != nil {
+				tools.SetToolset(mode)
+			}
+			if m.promptRefresher != nil {
+				m.orch.UpdateSystemPrompt(m.promptRefresher())
+			}
+		}
+		m.appendLine(ToolDoneStyle.Render(fmt.Sprintf("  [✓] Toolset: %s", strings.ToUpper(mode))))
+		if mode == "coder" {
+			m.appendLine(HintDescStyle.Render("      The model now hacks through shell_execute + files instead of curated wrappers."))
+		} else {
+			m.appendLine(HintDescStyle.Render("      Full wrapper catalog restored (nmap/nuclei/sqlmap/etc.)."))
+		}
+
 	case "AI_PROVIDER", "AI_MODEL":
 		m.cfg.Set(key, val)
 		m.appendLine(ToolDoneStyle.Render(fmt.Sprintf("  [✓] %s set to: %s", key, truncate(val, 40))))
 
 	default:
 		m.appendLine(WarningStyle.Render(fmt.Sprintf("  [!] Unknown setting: %s", key)))
-		m.appendLine(HintDescStyle.Render("  Available: AUTOPILOT/EXECUTION_MODE, OPSEC/EVASION, SANDBOX/ISOLATION, THEME, AI_PROVIDER, AI_MODEL"))
+		m.appendLine(HintDescStyle.Render("  Available: AUTOPILOT/EXECUTION_MODE, OPSEC/EVASION, SANDBOX/ISOLATION, THEME, TOOLSET, AI_PROVIDER, AI_MODEL"))
 	}
 	return m, nil
 }
@@ -493,7 +536,7 @@ func sessionCommands() []slashCommand {
 			category: catSession,
 			desc:     "Export transcript to clipboard and file",
 			run: func(m *Model, _ string) (*Model, tea.Cmd) {
-				m.appendLine(m.copyConversation())
+				m.copyConversation()
 				return m, nil
 			},
 		},
@@ -920,7 +963,7 @@ func (m *Model) handleModeCommand(args string) {
 // export it. The plain-text file is always written as a fallback.
 func (m *Model) copyConversation() string {
 	if len(m.lines) == 0 {
-		return WarningStyle.Render("  [!] Nothing to copy yet.")
+		return ""
 	}
 
 	plain := stripANSI(stripXMLTags(strings.Join(m.lines, "\n")))
@@ -931,15 +974,11 @@ func (m *Model) copyConversation() string {
 	}
 	path := filepath.Join(dir, "drogonclaw_transcript.txt")
 	if werr := os.WriteFile(path, []byte(plain+"\n"), 0600); werr != nil {
-		return ErrorStyle.Render(fmt.Sprintf("  [x] Could not write transcript: %v", werr))
+		return ""
 	}
 
-	if copyToClipboard(plain) {
-		return ToolOutputSuccessStyle.Render(
-			fmt.Sprintf("  [✓] Transcript (%d lines) copied to clipboard and saved to %s", len(m.lines), path))
-	}
-	return InfoStyle.Render(
-		fmt.Sprintf("  [i] Transcript (%d lines) saved to %s — open it outside DrogonClaw to copy (clipboard unavailable here).", len(m.lines), path))
+	_ = copyToClipboard(plain)
+	return ""
 }
 
 // PagerFinishedMsg is sent after the external pager process completes.

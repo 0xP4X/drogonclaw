@@ -18,15 +18,24 @@ func msgTypeName(cmd tea.Cmd) string {
 }
 
 func TestF8TogglesMouseCapture(t *testing.T) {
-	m := &Model{}
-	if m.mouseClicks {
-		t.Fatal("mouse capture must default to off (opencode parity: terminal owns selection)")
+	m := &Model{mouseClicks: true}
+	if !m.mouseClicks {
+		t.Fatal("mouse capture must default to on so text can be selected without pressing F8")
 	}
 
 	next, cmd := m.Update(keyMsg(t, "f8"))
 	m = next.(*Model)
+	if m.mouseClicks {
+		t.Fatal("first F8 must hand the mouse back to the terminal")
+	}
+	if name := msgTypeName(cmd); !strings.Contains(name, "disableMouse") {
+		t.Fatalf("disable must be broadcast to the terminal, got %s", name)
+	}
+
+	next, cmd = m.Update(keyMsg(t, "f8"))
+	m = next.(*Model)
 	if !m.mouseClicks {
-		t.Fatal("F8 must enable mouse capture")
+		t.Fatal("second F8 must re-enable mouse capture")
 	}
 	if name := msgTypeName(cmd); !strings.Contains(name, "enableMouseCellMotion") {
 		t.Fatalf("enable must be broadcast to the terminal, got %s", name)
@@ -34,32 +43,24 @@ func TestF8TogglesMouseCapture(t *testing.T) {
 	if !strings.Contains(strings.Join(m.lines, "\n"), "Mouse capture ON") {
 		t.Fatalf("operator feedback missing: %q", strings.Join(m.lines, "\n"))
 	}
-
-	_, cmd = m.Update(keyMsg(t, "f8"))
-	if m.mouseClicks {
-		t.Fatal("second F8 must disable mouse capture")
-	}
-	if name := msgTypeName(cmd); !strings.Contains(name, "disableMouse") {
-		t.Fatalf("disable must be broadcast to the terminal, got %s", name)
-	}
 }
 
 func TestMouseCommandMatchesF8(t *testing.T) {
-	m := &Model{}
+	m := &Model{mouseClicks: true}
 	cmd := m.runSlashCommandByName("/mouse")
-	if !m.mouseClicks {
-		t.Fatal("/mouse must enable mouse capture")
-	}
-	if name := msgTypeName(cmd); !strings.Contains(name, "enableMouseCellMotion") {
-		t.Fatalf("/mouse must broadcast enable to the terminal, got %s", name)
-	}
-
-	cmd = m.runSlashCommandByName("/mouse")
 	if m.mouseClicks {
-		t.Fatal("/mouse must disable mouse capture on second invocation")
+		t.Fatal("/mouse must disable mouse capture from the default-on state")
 	}
 	if name := msgTypeName(cmd); !strings.Contains(name, "disableMouse") {
 		t.Fatalf("/mouse must broadcast disable to the terminal, got %s", name)
+	}
+
+	cmd = m.runSlashCommandByName("/mouse")
+	if !m.mouseClicks {
+		t.Fatal("/mouse must re-enable mouse capture on second invocation")
+	}
+	if name := msgTypeName(cmd); !strings.Contains(name, "enableMouseCellMotion") {
+		t.Fatalf("/mouse must broadcast enable to the terminal, got %s", name)
 	}
 }
 
@@ -143,8 +144,8 @@ func TestMouseDragSelectHighlightsAndClears(t *testing.T) {
 	if m.selActive {
 		t.Fatal("release must end the selection")
 	}
-	if len(m.lines) != before+1 {
-		t.Fatalf("release must append one copy status line, got %d -> %d", before, len(m.lines))
+	if len(m.lines) != before {
+		t.Fatalf("release must copy silently, got %d -> %d lines", before, len(m.lines))
 	}
 }
 
