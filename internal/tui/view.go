@@ -7,7 +7,6 @@ import (
 	"sort"
 	"strings"
 	"time"
-	"unicode/utf8"
 
 	"github.com/0xP4X/drogonclaw-go/internal/agent"
 	"github.com/0xP4X/drogonclaw-go/internal/core"
@@ -16,204 +15,23 @@ import (
 	"golang.org/x/term"
 )
 
-func (m *Model) View() string {
-	if m.width == 0 {
-		splash := m.renderSplash()
-		return splash
+func (m Model) phaseColor() lipgloss.Color {
+	switch strings.ToLower(strings.TrimSpace(m.phase)) {
+	case "planning":
+		return m.theme.Accent
+	case "reasoning":
+		return m.theme.Primary
+	case "executing", "running", "waiting":
+		return m.theme.Warning
+	case "verifying":
+		return m.theme.Secondary
+	case "complete", "done":
+		return m.theme.Success
+	case "error", "failed":
+		return m.theme.Error
+	default:
+		return m.theme.TextDim
 	}
-
-	m.layout = calculateLayoutWithSidebar(m.width, m.height, m.showSidebar)
-
-	// Build each zone to exact pixel widths
-	header := m.renderHeaderBar()
-	content := m.renderContentArea()
-	statusBar := m.renderStatusBarBar()
-	inputArea := m.renderInputBar()
-
-	// Horizontal rule with proper background
-	hline := func() string {
-		return lipgloss.NewStyle().
-			Foreground(m.theme.Border).
-			Background(m.theme.Background).
-			Width(m.width).
-			Render(strings.Repeat("─", m.width))
-	}
-
-	var sb strings.Builder
-	sb.WriteString(header)
-	sb.WriteString("\n")
-	sb.WriteString(hline())
-	sb.WriteString("\n")
-
-	if m.showSidebar && m.layout.sidebarWidth > 0 {
-		sidebar := m.renderSidebar(m.layout.sidebarWidth, m.layout.sidebarHeight)
-		fixedContent := lipgloss.NewStyle().
-			Width(m.layout.mainWidth).
-			Height(m.layout.contentHeight).
-			Render(content)
-		sb.WriteString(lipgloss.JoinHorizontal(lipgloss.Top, fixedContent, sidebar))
-	} else {
-		sb.WriteString(content)
-	}
-
-	sb.WriteString(hline())
-	sb.WriteString("\n")
-	sb.WriteString(statusBar)
-	sb.WriteString("\n")
-	sb.WriteString(hline())
-	sb.WriteString("\n")
-	sb.WriteString(inputArea)
-
-	return sb.String()
-}
-
-func (m *Model) renderHeaderBar() string {
-	inner := m.renderHeaderLine()
-	return lipgloss.NewStyle().
-		Background(m.theme.BackgroundSurface).
-		Foreground(m.theme.Text).
-		Width(m.width).
-		Padding(0, 1).
-		Render(inner)
-}
-
-func (m *Model) renderStatusBarBar() string {
-	inner := m.renderStatusBar()
-	return lipgloss.NewStyle().
-		Background(m.theme.BackgroundSurface).
-		Foreground(m.theme.Text).
-		Width(m.width).
-		Padding(0, 1).
-		Render(inner)
-}
-
-func (m *Model) renderInputBar() string {
-	inner := m.renderInputArea()
-	if len(m.promptQueue) == 0 {
-		return lipgloss.NewStyle().
-			Background(m.theme.BackgroundSurface).
-			Foreground(m.theme.Text).
-			Width(m.width).
-			Padding(0, 1).
-			Render(inner)
-	}
-	qItems := make([]string, 0, len(m.promptQueue))
-	for i, q := range m.promptQueue {
-		if i >= 2 {
-			if len(m.promptQueue) > 3 {
-				qItems = append(qItems, fmt.Sprintf("+%d more", len(m.promptQueue)-3))
-			}
-			break
-		}
-		qItems = append(qItems, truncate(q, 25))
-	}
-	queueLine := QueueStyle.Render(fmt.Sprintf("⏳ %d queued: %s", len(m.promptQueue), strings.Join(qItems, " · ")))
-	combined := queueLine + "\n" + inner
-	return lipgloss.NewStyle().
-		Background(m.theme.BackgroundSurface).
-		Foreground(m.theme.Text).
-		Width(m.width).
-		Padding(0, 1).
-		Render(combined)
-}
-
-func (m Model) renderHeaderLine() string {
-	var parts []string
-
-	brandStyle := lipgloss.NewStyle().
-		Foreground(m.theme.Primary).
-		Bold(true)
-	parts = append(parts, brandStyle.Render("DrogonClaw"))
-
-	sep := lipgloss.NewStyle().Foreground(m.theme.BorderSubtle)
-
-	op := m.graph.GetOperatorProfile()
-	ag := m.graph.GetAgentProfile()
-	if op != nil && ag != nil && m.width >= 50 {
-		idStyle := lipgloss.NewStyle().Foreground(m.theme.TextDim)
-		parts = append(parts, sep.Render(" │ "))
-		parts = append(parts, idStyle.Render(fmt.Sprintf("%s@%s", op.Name, ag.Name)))
-	}
-
-	if m.modelName != "" && m.width >= 70 {
-		modelStyle := lipgloss.NewStyle().Foreground(m.theme.TextMuted)
-		parts = append(parts, sep.Render(" │ "))
-		parts = append(parts, modelStyle.Render(m.modelName))
-	}
-
-	phaseIcon := m.phaseIcon()
-	_, phaseStyle := renderPhaseBadge(m.phase)
-	parts = append(parts, sep.Render(" │ "))
-	parts = append(parts, phaseStyle.Render(phaseIcon))
-
-	if m.toolCount > 0 && m.width >= 55 {
-		countStyle := lipgloss.NewStyle().Foreground(m.theme.TextDim)
-		parts = append(parts, sep.Render(" │ "))
-		parts = append(parts, countStyle.Render(fmt.Sprintf("%d tools", m.toolCount)))
-	}
-
-	return lipgloss.JoinHorizontal(lipgloss.Center, parts...)
-}
-
-func (m Model) renderExecutingLine() string {
-	tool := m.activeToolName
-	if tool == "" {
-		tool = m.lastTool
-	}
-
-	elapsed := ""
-	if !m.execStartTime.IsZero() {
-		elapsed = time.Since(m.execStartTime).Round(time.Second).String()
-	}
-
-	phase := m.phase
-	if phase == "" {
-		phase = "executing"
-	}
-	_, phaseStyle := renderPhaseBadge(phase)
-
-	sep := lipgloss.NewStyle().Foreground(m.theme.BorderSubtle).Render(" │ ")
-	var parts []string
-	parts = append(parts, m.spinner.View())
-	parts = append(parts, phaseStyle.Render(strings.ToUpper(phase)))
-
-	if elapsed != "" {
-		parts = append(parts, sep)
-		parts = append(parts, lipgloss.NewStyle().Foreground(m.theme.TextDim).Render(elapsed))
-	}
-
-	if m.stepCount > 0 {
-		stepStyle := lipgloss.NewStyle().Foreground(m.theme.TextDim)
-		parts = append(parts, sep)
-		parts = append(parts, stepStyle.Render(fmt.Sprintf("step %d/%d", m.stepCount, m.totalSteps)))
-	}
-
-	if len(m.todos) > 0 {
-		done, _, _ := todoCounts(m.todos)
-		todoStyle := lipgloss.NewStyle().Foreground(m.theme.Accent)
-		if done == len(m.todos) {
-			todoStyle = lipgloss.NewStyle().Foreground(m.theme.Success)
-		}
-		parts = append(parts, sep)
-		parts = append(parts, todoStyle.Render(fmt.Sprintf("☑ %d/%d", done, len(m.todos))))
-	}
-
-	if tool != "" {
-		toolStyle := lipgloss.NewStyle().Foreground(m.theme.Accent)
-		parts = append(parts, sep)
-		parts = append(parts, toolStyle.Render(truncateVisible(tool, max(8, m.width/4))))
-	}
-
-	line := lipgloss.JoinHorizontal(lipgloss.Center, parts...)
-
-	if lipgloss.Width(line) > m.width {
-		line = m.spinner.View() + " " + phaseStyle.Render(strings.ToUpper(phase))
-	}
-
-	return lipgloss.NewStyle().
-		Foreground(m.theme.Text).
-		Width(m.width).
-		Render(line)
 }
 
 type thinkingBlock struct {
@@ -288,10 +106,12 @@ func (m *Model) expandThinkingBlock(i int) {
 	replacement = append(replacement, m.thinkingHeader(false))
 	replacement = append(replacement, b.body...)
 	oldEnd := b.end
-	m.replaceLineRange(b.start, b.end, replacement)
+	// Replace the collapsed header line with expanded content
+	m.replaceLineRange(b.start, oldEnd, replacement)
+	delta := len(replacement) - (oldEnd - b.start)
 	b.end = b.start + len(replacement)
 	b.collapsed = false
-	m.shiftThinkingBlocks(oldEnd, len(replacement)-(oldEnd-b.start))
+	m.shiftThinkingBlocks(oldEnd, delta)
 	m.afterThinkingToggle()
 }
 
@@ -316,17 +136,24 @@ func (m *Model) collapseThinkingBlock(i int) {
 	}
 	removed := b.end - b.start
 	oldEnd := b.end
-	m.replaceLineRange(b.start, b.end, []string{m.thinkingHeader(true)})
-	b.end = b.start + 1
+	m.replaceLineRange(b.start, b.end, nil)
+	b.start = -1
+	b.end = -1
 	b.collapsed = true
-	m.shiftThinkingBlocks(oldEnd, 1-removed)
+	m.shiftThinkingBlocks(oldEnd, -removed)
 	m.afterThinkingToggle()
 }
 
 func (m *Model) toggleThinkingBlockAtLine(line int) bool {
 	for i, b := range m.thinkingBlocks {
-		if b.start != line {
-			continue
+		if b.collapsed {
+			if b.start != line {
+				continue
+			}
+		} else {
+			if line < b.start || line >= b.end {
+				continue
+			}
 		}
 		if b.collapsed {
 			m.expandThinkingBlock(i)
@@ -352,7 +179,7 @@ func (m *Model) shiftThinkingBlocks(from, delta int) {
 		return
 	}
 	for _, b := range m.thinkingBlocks {
-		if b.start >= from {
+		if b.start > from {
 			b.start += delta
 			b.end += delta
 		}
@@ -463,169 +290,13 @@ func (m *Model) renderContentArea() string {
 		Render(base)
 }
 
-func (m *Model) renderStatusBar() string {
-	var parts []string
-
-	if m.executing {
-		anim := m.renderExecutingLine()
-		if anim != "" {
-			return anim
-		}
+func (m *Model) inputPrompt() string {
+	switch {
+	case m.pendingConfirm != "", m.executing && core.GlobalHitL.HasPending():
+		return lipgloss.NewStyle().Foreground(m.theme.Warning).Bold(true).Render("! ")
+	default:
+		return lipgloss.NewStyle().Foreground(m.theme.Primary).Bold(true).Render(glyphPrompt + " ")
 	}
-
-	modeColor := m.theme.TextDim
-	modeIcon := "○"
-	if m.autopilot {
-		modeColor = m.theme.Warning
-		modeIcon = "●"
-	}
-	modeLabel := lipgloss.NewStyle().Foreground(modeColor).Bold(true).Render(fmt.Sprintf("%s %s", modeIcon, "AUTO"))
-	parts = append(parts, modeLabel)
-
-	sep := lipgloss.NewStyle().Foreground(m.theme.BorderSubtle).Render(" │ ")
-	parts = append(parts, sep)
-
-	phaseLabel := lipgloss.NewStyle().Foreground(m.theme.TextMuted).Render(strings.ToUpper(m.phase))
-	parts = append(parts, phaseLabel)
-
-	if m.mouseClicks {
-		parts = append(parts, sep)
-		parts = append(parts, lipgloss.NewStyle().Foreground(m.theme.Accent).Render("🖱 mouse"))
-	}
-
-	if m.stepCount > 0 && m.width >= 50 {
-		parts = append(parts, sep)
-		stepLabel := lipgloss.NewStyle().Foreground(m.theme.TextDim).Render(fmt.Sprintf("step %d/%d", m.stepCount, m.totalSteps))
-		parts = append(parts, stepLabel)
-	}
-
-	if len(m.todos) > 0 && m.width >= 50 {
-		done, _, _ := todoCounts(m.todos)
-		parts = append(parts, sep)
-		todoStyle := lipgloss.NewStyle().Foreground(m.theme.Accent)
-		if done == len(m.todos) {
-			todoStyle = lipgloss.NewStyle().Foreground(m.theme.Success).Bold(true)
-		}
-		parts = append(parts, todoStyle.Render(fmt.Sprintf("☑ %d/%d", done, len(m.todos))))
-	}
-
-	if m.width >= 60 {
-		rightParts := []string{}
-		keyStyle := lipgloss.NewStyle().Foreground(m.theme.TextDim)
-		rightParts = append(rightParts, keyStyle.Render("Ctrl+P cmds"))
-		rightParts = append(rightParts, keyStyle.Render("Ctrl+A auto"))
-		rightParts = append(rightParts, keyStyle.Render("Ctrl+B sidebar"))
-		if !m.executing {
-			rightParts = append(rightParts, keyStyle.Render("/help"))
-		}
-		rightAligned := lipgloss.JoinHorizontal(lipgloss.Right, rightParts...)
-		parts = append(parts, sep)
-		parts = append(parts, rightAligned)
-	}
-
-	return lipgloss.JoinHorizontal(lipgloss.Center, parts...)
-}
-
-func (m *Model) renderInputArea() string {
-	// Manage textarea dimensions
-	agName := "drogonclaw"
-	glyph, _ := m.promptGlyph(agName)
-	taWidth := max(1, m.width-lipgloss.Width(glyph)-1)
-	m.input.SetWidth(taWidth)
-
-	text := m.input.Value()
-	if text == "" {
-		m.input.SetHeight(1)
-	} else {
-		lines := strings.Split(text, "\n")
-		totalLines := 0
-		for _, line := range lines {
-			runeCount := utf8.RuneCountInString(line)
-			if runeCount == 0 {
-				totalLines++
-			} else {
-				totalLines += (runeCount + taWidth - 1) / taWidth
-			}
-		}
-		m.input.SetHeight(clamp(totalLines, 1, 6))
-	}
-
-	promptStyle := lipgloss.NewStyle().
-		Foreground(m.theme.Primary).
-		Bold(true)
-	prompt := promptStyle.Render("drogonclaw > ")
-
-	return prompt + m.input.View()
-}
-
-func (m Model) renderInputLine() string {
-	agName := "drogonclaw"
-	glyph, _ := m.promptGlyph(agName)
-
-	taWidth := max(1, m.width-lipgloss.Width(glyph)-1)
-	m.input.SetWidth(taWidth)
-
-	text := m.input.Value()
-	if text == "" {
-		m.input.SetHeight(1)
-	} else {
-		lines := strings.Split(text, "\n")
-		totalLines := 0
-		for _, line := range lines {
-			runeCount := utf8.RuneCountInString(line)
-			if runeCount == 0 {
-				totalLines++
-			} else {
-				totalLines += (runeCount + taWidth - 1) / taWidth
-			}
-		}
-		m.input.SetHeight(clamp(totalLines, 1, 6))
-	}
-
-	var lines []string
-
-	// Show keyboard shortcuts when input is empty
-	if text == "" && len(m.hints) == 0 {
-		shortcuts := []string{
-			HintDescStyle.Render("  [?] help  "),
-			HintDescStyle.Render("[Ctrl+P] palette  "),
-			HintDescStyle.Render("[Ctrl+B] sidebar  "),
-			HintDescStyle.Render("[Ctrl+S] status  "),
-			HintDescStyle.Render("[F8] mouse/select"),
-		}
-		lines = append(lines, strings.Join(shortcuts, ""))
-	}
-
-	for i, h := range m.hints {
-		prefix := " "
-		cmdStr := HintCmdStyle.Render(h.cmd)
-		if i == m.selectedHint {
-			prefix = "▸ "
-			cmdStr = HintSelectedStyle.Render(h.cmd)
-		}
-		lines = append(lines, prefix+cmdStr+HintDescStyle.Render("  "+truncateVisible(h.desc, max(12, m.width-20))))
-	}
-
-	if len(m.promptQueue) > 0 {
-		qItems := make([]string, 0, len(m.promptQueue))
-		for i, q := range m.promptQueue {
-			if i >= 2 {
-				if len(m.promptQueue) > 3 {
-					qItems = append(qItems, fmt.Sprintf("+%d more", len(m.promptQueue)-3))
-				}
-				break
-			}
-			qItems = append(qItems, truncate(q, 25))
-		}
-		lines = append(lines, QueueStyle.Render(fmt.Sprintf("⏳ %d queued: %s", len(m.promptQueue), strings.Join(qItems, " · "))))
-	}
-
-	if m.pendingConfirm != "" {
-		lines = append(lines, WarningStyle.Render("Action requires exact confirmation: type "+m.confirmationPhrase()+" or Enter to cancel."))
-	}
-
-	lines = append(lines, glyph+m.input.View())
-	return InputPaneStyle.Render(strings.Join(lines, "\n"))
 }
 
 func (m Model) renderWelcome() string {
@@ -643,38 +314,35 @@ func (m Model) renderWelcome() string {
 		mode = "default"
 	}
 
+	muted := lipgloss.NewStyle().Foreground(m.theme.TextMuted)
+	text := lipgloss.NewStyle().Foreground(m.theme.Text)
+
 	sb.WriteString("\n")
+	sb.WriteString("  " + lipgloss.NewStyle().Foreground(m.theme.Primary).Bold(true).Render(glyphBrand+" DrogonClaw") + "\n")
+	sb.WriteString("  " + muted.Render("autonomous security testing") + "\n\n")
 
-	sep := lipgloss.NewStyle().Foreground(m.theme.Border).Render(strings.Repeat("─", min(width-4, 52)))
-	sb.WriteString(sep)
-	sb.WriteString("\n\n")
-
-	infoItems := []string{
-		fmt.Sprintf("  %-10s  %s", lipgloss.NewStyle().Foreground(m.theme.TextMuted).Render("Runtime"), lipgloss.NewStyle().Foreground(m.theme.Text).Render(runtime)),
-		fmt.Sprintf("  %-10s  %s", lipgloss.NewStyle().Foreground(m.theme.TextMuted).Render("Engine"), lipgloss.NewStyle().Foreground(m.theme.Text).Render(truncate(provider+"/"+model, max(10, width/2)))),
-		fmt.Sprintf("  %-10s  %s", lipgloss.NewStyle().Foreground(m.theme.TextMuted).Render("Mode"), lipgloss.NewStyle().Foreground(m.theme.Text).Render(mode)),
+	status := []string{
+		SectionLabelStyle.Render("runtime ") + text.Render(runtime),
+		SectionLabelStyle.Render("engine ") + text.Render(truncate(provider+"/"+model, max(10, width/2))),
+		SectionLabelStyle.Render("mode ") + text.Render(mode),
 	}
-	sb.WriteString(strings.Join(infoItems, "\n"))
-	sb.WriteString("\n\n")
-	sb.WriteString(sep)
-	sb.WriteString("\n\n")
+	sb.WriteString("  " + strings.Join(status, "     ") + "\n\n")
 
-	sb.WriteString(WelcomeHintStyle.Render("  Enter a mission objective to begin, or try a quick command:"))
-	sb.WriteString("\n\n")
+	sb.WriteString("  " + WelcomeHintStyle.Render("Describe a mission objective to begin.") + "\n\n")
+	sb.WriteString("  " + SectionLabelStyle.Render("commands") + "\n")
 
 	commands := []struct{ cmd, desc string }{
-		{"/health", "Verify runtime & dependencies"},
-		{"/profile", "Build passive target profile"},
-		{"/mode", "Select workflow methodology"},
+		{"/health", "Verify runtime and dependencies"},
+		{"/profile", "Build a passive target profile"},
+		{"/mode", "Choose a workflow methodology"},
 		{"/skills", "Browse available attack modules"},
 		{"/status", "Show session metrics"},
-		{"/help", "Show all available commands"},
+		{"/help", "List every command"},
 	}
 
 	for _, c := range commands {
 		cmdStr := lipgloss.NewStyle().Foreground(m.theme.Primary).Bold(true).Render(fmt.Sprintf("  %-12s", c.cmd))
-		descStr := lipgloss.NewStyle().Foreground(m.theme.TextMuted).Render(c.desc)
-		sb.WriteString(cmdStr + descStr + "\n")
+		sb.WriteString(cmdStr + muted.Render(c.desc) + "\n")
 	}
 
 	return sb.String()
@@ -878,7 +546,7 @@ func (m Model) renderStatusReport() string {
 	telegramReady := m.cfg.GetString("TELEGRAM_TOKEN") != "" && m.cfg.GetString("TELEGRAM_CHAT_ID") != ""
 
 	var sb strings.Builder
-	sb.WriteString("\n  " + HeaderBrandStyle.Render("WORKSPACE STATUS REPORT") + "\n")
+	sb.WriteString("\n  " + HeaderBrandStyle.Render("Workspace status") + "\n")
 	sb.WriteString(rule + "\n\n")
 	sb.WriteString("  " + heading("SESSION CONTEXT") + "\n")
 	sb.WriteString(row("Section", value(m.sessionID)) + "\n")
@@ -974,12 +642,12 @@ func (m *Model) updateViewportContent() {
 	if vpWidth > 4 {
 		base = strings.Join(m.wrappedLines(vpWidth), "\n")
 		if m.executing && m.currentResponse != "" {
-			base += "\n" + wrapStyledLine(m.renderAgentResponseString(m.currentResponse), vpWidth)
+			base += "\n" + m.streamingLines(vpWidth)
 		}
 	} else {
 		base = strings.Join(m.lines, "\n")
 		if m.executing && m.currentResponse != "" {
-			base += "\n" + m.renderAgentResponseString(m.currentResponse)
+			base += "\n" + m.streamingLines(vpWidth)
 		}
 	}
 
@@ -1014,12 +682,12 @@ func (m *Model) updateViewportWithLayout(layout tuiLayout) {
 	if vpWidth > 4 {
 		base = strings.Join(m.wrappedLines(vpWidth), "\n")
 		if m.executing && m.currentResponse != "" {
-			base += "\n" + wrapStyledLine(m.renderAgentResponseString(m.currentResponse), vpWidth)
+			base += "\n" + m.streamingLines(vpWidth)
 		}
 	} else {
 		base = strings.Join(m.lines, "\n")
 		if m.executing && m.currentResponse != "" {
-			base += "\n" + m.renderAgentResponseString(m.currentResponse)
+			base += "\n" + m.streamingLines(vpWidth)
 		}
 	}
 
@@ -1118,7 +786,7 @@ func (m Model) renderAgentResponseString(content string) string {
 				processed = append(processed, "")
 			}
 		}
-		return strings.Join(processed, "\n")
+		return gutterBlock(processed)
 	}
 
 	lines := strings.Split(rendered, "\n")
@@ -1149,7 +817,7 @@ func (m Model) renderAgentResponseString(content string) string {
 			processed = append(processed, AgentTextStyle.Render(truncateLine(line)))
 		}
 	}
-	return strings.Join(processed, "\n")
+	return gutterBlock(processed)
 }
 
 func renderSkills(manifest *skills.Manifest, query string) string {
@@ -1178,7 +846,7 @@ func renderSkills(manifest *skills.Manifest, query string) string {
 	sort.Strings(categories)
 
 	var sb strings.Builder
-	sb.WriteString(SectionHeaderStyle.Render(fmt.Sprintf("  LOADED SKILLS (%d total)", manifest.Count())) + "\n")
+	sb.WriteString(SectionHeaderStyle.Render(fmt.Sprintf("  Loaded skills (%d total)", manifest.Count())) + "\n")
 	sb.WriteString(HintDescStyle.Render("  Type /skills <term> to search modules or /skills <name> for options.") + "\n\n")
 	for _, cat := range categories {
 		sb.WriteString(fmt.Sprintf("    %-24s %s\n", SidebarLabelStyle.Render(cat), SidebarValueStyle.Render(fmt.Sprintf("%d", counts[cat]))))
@@ -1197,7 +865,7 @@ func renderSkillSearch(manifest *skills.Manifest, query string) string {
 	}
 
 	var sb strings.Builder
-	sb.WriteString(SectionHeaderStyle.Render(fmt.Sprintf("  SKILLS MATCHING '%s' (%d)", query, len(matches))) + "\n\n")
+	sb.WriteString(SectionHeaderStyle.Render(fmt.Sprintf("  Skills matching '%s' (%d)", query, len(matches))) + "\n\n")
 	if len(matches) == 0 {
 		sb.WriteString(WarningStyle.Render("    No skills found matching search criteria."))
 		return sb.String()
@@ -1289,7 +957,7 @@ func (m Model) renderHints() string {
 	headerStyle := lipgloss.NewStyle().
 		Foreground(m.theme.TextMuted).
 		Bold(true)
-	content := headerStyle.Render("COMMANDS") + "\n"
+	content := headerStyle.Render("Commands") + "\n"
 
 	navHint := lipgloss.NewStyle().Foreground(m.theme.TextDim).Render("↑↓ select · Tab accept")
 	content += navHint + "\n"
@@ -1400,10 +1068,10 @@ func truncate(s string, n int) string {
 }
 
 var helpCategoryTitles = map[string]string{
-	catOperations: "OPERATIONS  —  Active Tasks",
-	catControls:   "CONTROLS  —  Settings",
-	catSession:    "SESSION  —  Metrics & Lifecycle",
-	catUI:         "UI  —  Display",
+	catOperations: "Operations  —  Active tasks",
+	catControls:   "Controls  —  Settings",
+	catSession:    "Session  —  Metrics & lifecycle",
+	catUI:         "Interface  —  Display",
 }
 
 var helpCategoryOrder = []string{catOperations, catControls, catSession, catUI}
@@ -1413,7 +1081,7 @@ var helpCategoryOrder = []string{catOperations, catControls, catSession, catUI}
 // table — so an undocumented or orphaned command is impossible by construction.
 func renderHelp() string {
 	var sb strings.Builder
-	sb.WriteString("\n  " + SectionHeaderStyle.Render("COMMAND REFERENCE") + "\n")
+	sb.WriteString("\n  " + SectionHeaderStyle.Render("Command reference") + "\n")
 	sb.WriteString("  " + SectionRuleStyle.Render(strings.Repeat("─", 48)) + "\n\n")
 
 	for _, cat := range helpCategoryOrder {
@@ -1438,7 +1106,7 @@ func renderHelp() string {
 		sb.WriteString("\n")
 	}
 
-	sb.WriteString("  " + SectionHeaderStyle.Render("KEYBOARD CONTROLS") + "\n")
+	sb.WriteString("  " + SectionHeaderStyle.Render("Keyboard") + "\n")
 	keyboard := []cmdHint{
 		{"Ctrl+P", "Open command palette"},
 		{"Ctrl+B", "Toggle sidebar panel"},
@@ -1462,7 +1130,7 @@ func renderHelp() string {
 	}
 	sb.WriteString("\n")
 
-	sb.WriteString("  " + SectionHeaderStyle.Render("LEADER KEY (Ctrl+X then)") + "\n")
+	sb.WriteString("  " + SectionHeaderStyle.Render("Leader key (ctrl+x, then)") + "\n")
 	leader := []cmdHint{
 		{"b", "Toggle sidebar"},
 		{"n", "Start a new session"},
@@ -1507,19 +1175,19 @@ func renderPhaseBadge(phase string) (string, lipgloss.Style) {
 	s := strings.ToLower(strings.TrimSpace(phase))
 	switch s {
 	case "planning":
-		return PhasePlanningStyle.Render("PLANNING"), PhasePlanningStyle
+		return PhasePlanningStyle.Render("Planning"), PhasePlanningStyle
 	case "reasoning":
-		return PhaseReasoningStyle.Render("REASONING"), PhaseReasoningStyle
+		return PhaseReasoningStyle.Render("Reasoning"), PhaseReasoningStyle
 	case "executing", "running":
-		return PhaseExecutingStyle.Render("EXECUTING"), PhaseExecutingStyle
+		return PhaseExecutingStyle.Render("Executing"), PhaseExecutingStyle
 	case "verifying", "waiting":
-		return PhaseVerifyingStyle.Render("VERIFYING"), PhaseVerifyingStyle
+		return PhaseVerifyingStyle.Render("Verifying"), PhaseVerifyingStyle
 	case "complete", "done":
-		return PhaseCompleteStyle.Render("COMPLETE"), PhaseCompleteStyle
+		return PhaseCompleteStyle.Render("Complete"), PhaseCompleteStyle
 	case "error", "failed":
-		return PhaseErrorStyle.Render("ERROR"), PhaseErrorStyle
+		return PhaseErrorStyle.Render("Error"), PhaseErrorStyle
 	default:
-		return PhaseIdleStyle.Render("IDLE"), PhaseIdleStyle
+		return PhaseIdleStyle.Render("Idle"), PhaseIdleStyle
 	}
 }
 
@@ -1565,68 +1233,7 @@ func (m *Model) renderSplash() string {
 			w = 80
 		}
 	}
-
-	logoStyle := lipgloss.NewStyle().
-		Foreground(lipgloss.Color("#f85149")).
-		Bold(true)
-	subStyle := lipgloss.NewStyle().
-		Foreground(m.theme.TextMuted)
-	dimStyle := lipgloss.NewStyle().
-		Foreground(m.theme.TextDim)
-
-	claw := []string{
-		"                    .=#%%+::",
-		"                .:-*%@@*=+**",
-		"              .=*##%@%:=***=",
-		"            =-#%#*=.*+==++-.",
-		"          +%#*@%*#%=--=..",
-		"       :=-===%#-*@+-*+=",
-		"   : =*#=:+#=.-*==+-.:#%:",
-		"  +#:-===*%=-.%%=:*-:*+##.",
-		" .%*= --+**+ =%*=.   :*=-=%.",
-		"++=+ .@%.:: :*=-=      :-+*.",
-		"#+#  =@+*   %@*=       #++#",
-		"+#.  ++*=   *###       =*%-",
-		".#  =%-+    -++:      .*+.",
-		"  . -@=*    +@=:      -.",
-		"     ##.    .%*.",
-		"     .#=     -@:",
-		"       =      :-",
-	}
-
-	textLine := "D r o g o n C l a w"
-	subLine := "Autonomous AI Security Testing"
-
-	var sb strings.Builder
-
-	totalHeight := len(claw) + 5
-	padTop := max(0, (m.height-totalHeight)/2)
-	for i := 0; i < padTop; i++ {
-		sb.WriteString("\n")
-	}
-
-	for _, line := range claw {
-		padLeft := max(0, (w-len(line))/2)
-		sb.WriteString(strings.Repeat(" ", padLeft))
-		sb.WriteString(logoStyle.Render(line))
-		sb.WriteString("\n")
-	}
-
-	sb.WriteString("\n")
-	textPad := max(0, (w-len(textLine))/2)
-	sb.WriteString(strings.Repeat(" ", textPad))
-	sb.WriteString(logoStyle.Render(textLine))
-	sb.WriteString("\n")
-
-	subPad := max(0, (w-len(subLine))/2)
-	sb.WriteString(strings.Repeat(" ", subPad))
-	sb.WriteString(subStyle.Render(subLine))
-	sb.WriteString("\n\n")
-
-	dimText := "Initializing..."
-	dimPad := max(0, (w-len(dimText))/2)
-	sb.WriteString(strings.Repeat(" ", dimPad))
-	sb.WriteString(dimStyle.Render(dimText))
-
-	return sb.String()
+	brand := lipgloss.NewStyle().Foreground(m.theme.Primary).Bold(true).Render(glyphBrand + " DrogonClaw")
+	pad := max(0, (w-lipgloss.Width(brand))/2)
+	return "\n" + strings.Repeat(" ", pad) + brand + "\n"
 }

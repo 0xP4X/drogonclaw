@@ -1,30 +1,16 @@
 package tui
 
-import (
-	"fmt"
-	"time"
-
-	"github.com/charmbracelet/bubbles/spinner"
-)
+import "fmt"
 
 func RunLoadingSteps(stepLabels []string, execute func(int) error) error {
-	s := spinner.New()
-	s.Spinner = spinner.Dot
-	s.Style = SpinnerStyle
-
+	fmt.Printf("\n  %s DrogonClaw\n\n", brandText(glyphBrand))
 	for i, label := range stepLabels {
 		if err := execute(i); err != nil {
-			fmt.Printf("  %s  %s\n", ToolOutputErrorStyle.Render("✗"), HintDescStyle.Render(label))
+			fmt.Printf("  %s %s\n\n", ToolOutputErrorStyle.Render(glyphFail), label)
 			return err
 		}
-
-		fmt.Printf("  %s  %s\n", ToolOutputSuccessStyle.Render("✓"), SidebarValueStyle.Render(label))
-		time.Sleep(60 * time.Millisecond)
+		fmt.Printf("  %s %s\n", ToolOutputSuccessStyle.Render(glyphDone), SidebarValueStyle.Render(label))
 	}
-
 	fmt.Println()
-	fmt.Println(ToolOutputSuccessStyle.Render("  Workspace ready."))
-	fmt.Println()
-
 	return nil
 }

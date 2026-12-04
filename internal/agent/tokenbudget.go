@@ -1,0 +1,53 @@
+package agent
+
+import (
+	"fmt"
+
+	"github.com/openai/openai-go"
+)
+
+// modelToolOutputLimit caps what one tool result contributes to the model
+// context. The operator still sees the full output in the TUI; the model gets
+// the head and tail, which carry the command echo, the first findings, and the
+// summary line. Every later turn re-sends the history, so this cap is the
+// single largest lever on input tokens.
+const modelToolOutputLimit = 16_000
+
+// keepFullToolResults is how many of the most recent tool results are sent to
+// the model verbatim. Older results are reduced to staleToolResultChars.
+const keepFullToolResults = 4
+
+// staleToolResultChars is the preview kept for an elided tool result.
+const staleToolResultChars = 320
+
+// elideStaleToolResults returns the payload to send to the model. Tool results
+// older than the last keepFullToolResults are cut to a short preview with a
+// note on how to recover them. The input slice and its messages are not
+// modified, so the conversation history keeps the full transcript.
+func elideStaleToolResults(msgs []openai.ChatCompletionMessageParamUnion) []openai.ChatCompletionMessageParamUnion {
+	var toolIdx []int
+	for i := range msgs {
+		if msgs[i].OfTool != nil {
+			toolIdx = append(toolIdx, i)
+		}
+	}
+	if len(toolIdx) <= keepFullToolResults {
+		return msgs
+	}
+
+	out := make([]openai.ChatCompletionMessageParamUnion, len(msgs))
+	copy(out, msgs)
+	for _, i := range toolIdx[:len(toolIdx)-keepFullToolResults] {
+		tm := out[i].OfTool
+		if !tm.Content.OfString.Valid() {
+			continue
+		}
+		s := tm.Content.OfString.Value
+		if len(s) <= staleToolResultChars {
+			continue
+		}
+		note := fmt.Sprintf("\n…[%d chars elided from an earlier result; re-run the command or read the file to see it again]", len(s)-staleToolResultChars)
+		out[i] = openai.ToolMessage(cutRunesAt(s, staleToolResultChars)+note, tm.ToolCallID)
+	}
+	return out
+}

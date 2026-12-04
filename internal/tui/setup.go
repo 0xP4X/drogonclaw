@@ -15,6 +15,7 @@ const (
 	providerOpenRouter = "openrouter"
 	providerNVIDIA     = "nvidia"
 	providerOpenAI     = "openai"
+	providerAnthropic  = "anthropic"
 	providerGemini     = "gemini"
 	providerOllama     = "ollama"
 )
@@ -50,19 +51,14 @@ type configReader interface {
 	GetString(string) string
 }
 
-// Setup-screen styling: modern dark-theme chrome that mirrors the TUI's own
-// rounded-border / accent palette instead of flat text.
+// Setup-screen styling. Sentence case, one accent, and a single bullet per
+// section, the same language as the TUI transcript.
 var (
 	setupTitleStyle = lipgloss.NewStyle().
-			Foreground(ColorAccent).
+			Foreground(ColorWhite).
 			Bold(true)
 	setupSubtitleStyle = lipgloss.NewStyle().
 				Foreground(ColorMuted)
-	setupTagStyle = lipgloss.NewStyle().
-			Background(ColorAccent).
-			Foreground(ColorBg).
-			Bold(true).
-			Padding(0, 1)
 	setupLabelStyle = lipgloss.NewStyle().
 			Foreground(ColorAccent).
 			Bold(true)
@@ -73,29 +69,26 @@ var (
 			BorderForeground(ColorBorder).
 			Padding(0, 2).
 			Background(ColorBgPanel)
-	setupBannerStyle = lipgloss.NewStyle().
-				Border(lipgloss.RoundedBorder()).
-				BorderForeground(ColorAccent).
-				Padding(1, 2).
-				Background(ColorBgPanel)
+	setupBulletStyle = lipgloss.NewStyle().
+				Foreground(ColorAccent).
+				Bold(true)
 )
 
-// setupSection renders a modern section header: a filled accent tag plus an
-// uppercase title and a subtle rule beneath.
-func setupSection(step, title string) string {
-	tag := setupTagStyle.Render(" " + step + " ")
-	label := setupTitleStyle.Render(strings.ToUpper(title))
-	return "\n  " + tag + "  " + label + "\n  " + SectionRuleStyle.Render(strings.Repeat("─", 52)) + "\n"
+// setupSection renders a section heading: a bullet and the title, with one
+// blank line above it.
+func setupSection(title string) string {
+	return "\n  " + setupBulletStyle.Render(glyphBullet) + " " + setupTitleStyle.Render(title) + "\n"
 }
 
-// setupBanner renders the wizard wordmark inside a bordered panel.
+// setupBanner renders the wizard heading: the brand mark and a one-line
+// description, with no box.
 func setupBanner() string {
 	title := lipgloss.NewStyle().
 		Foreground(ColorAccent).
 		Bold(true).
-		Render("🐉 DrogonClaw")
-	subtitle := setupSubtitleStyle.Render("autonomous offensive security agent · setup & configuration")
-	return "\n" + setupBannerStyle.Render(title+"\n\n"+subtitle) + "\n"
+		Render(glyphBrand + " DrogonClaw setup")
+	subtitle := setupSubtitleStyle.Render("Autonomous offensive security agent · configuration")
+	return "\n  " + title + "\n  " + subtitle + "\n"
 }
 
 // setupMutedString renders dim secondary text.
@@ -227,6 +220,8 @@ func providerLabel(id string) string {
 		return "NVIDIA NIM"
 	case providerOpenAI:
 		return "OpenAI"
+	case providerAnthropic:
+		return "Anthropic Claude"
 	case providerGemini:
 		return "Google Gemini"
 	case providerOllama:
@@ -337,6 +332,21 @@ func providerModelOptions(provider string, r configReader) []huh.Option[string] 
 			huh.NewOption("gpt-4o (Recommended)", "gpt-4o"),
 			huh.NewOption("gpt-4o-mini (Fast)", "gpt-4o-mini"),
 		}
+	case providerAnthropic:
+		opts := []huh.Option[string]{
+			huh.NewOption("Claude Sonnet (Recommended)", "claude-sonnet-4-5"),
+			huh.NewOption("Claude Haiku (Fast)", "claude-haiku-4-5"),
+			huh.NewOption("Claude Opus", "claude-opus-4-1"),
+		}
+		if apiKey := r.GetAPIKey(); apiKey != "" {
+			if names, err := config.AnthropicModels(r.GetBaseURL(), apiKey); err == nil && len(names) > 0 {
+				opts = make([]huh.Option[string], 0, len(names))
+				for _, name := range names {
+					opts = append(opts, huh.NewOption(name, name))
+				}
+			}
+		}
+		return opts
 	case providerGemini:
 		return []huh.Option[string]{
 			huh.NewOption("Gemini 2.5 Pro", "gemini-2.5-pro"),
@@ -379,7 +389,7 @@ func RunSetup(cfg *config.Manager) {
 	fmt.Println(dim("  Credentials remain strictly local (~/.drogonclaw/config.json)."))
 
 	if !cfg.IsVerified() {
-		fmt.Println(setupSection("AUTH", "Authorisation Check"))
+		fmt.Println(setupSection("Authorisation Check"))
 		var authorised bool
 		err := huh.NewConfirm().
 			Title("I authorize DrogonClaw for explicitly scoped operations only").
@@ -400,12 +410,12 @@ func RunSetup(cfg *config.Manager) {
 	}
 
 	for {
-		fmt.Println(setupSection("CONFIG", "Current Configuration"))
+		fmt.Println(setupSection("Current Configuration"))
 		fmt.Println(setupPanelStyle.Render(
-			"\n  " + setupLabelStyle.Render("CURRENT CONFIGURATION") + "\n\n" +
+			"\n  " + setupLabelStyle.Render("Current configuration") + "\n\n" +
 				renderConfigSummary(cfg) + "  \n",
 		))
-		fmt.Println(setupSection("ACTION", "What would you like to do?"))
+		fmt.Println(setupSection("What would you like to do?"))
 		fmt.Println()
 
 		var action string
@@ -457,7 +467,7 @@ func RunSetup(cfg *config.Manager) {
 func runProviderSection(cfg *config.Manager) {
 	muted := setupMuted()
 
-	fmt.Println(setupSection("PROVIDER", "AI Provider & Model"))
+	fmt.Println(setupSection("AI Provider & Model"))
 	fmt.Println(muted("  Leave the API key blank to keep the currently stored key."))
 	fmt.Println()
 
@@ -469,6 +479,7 @@ func runProviderSection(cfg *config.Manager) {
 			huh.NewOption("OpenRouter — Flexible multi-model gateway", providerOpenRouter),
 			huh.NewOption("NVIDIA NIM — High-performance inference", providerNVIDIA),
 			huh.NewOption("OpenAI — Direct API runtime", providerOpenAI),
+			huh.NewOption("Anthropic Claude — Direct API runtime", providerAnthropic),
 			huh.NewOption("Google Gemini — Enterprise reasoning core", providerGemini),
 			huh.NewOption("Ollama — Autonomous offline runtime", providerOllama),
 		).
@@ -549,6 +560,8 @@ func providerAPIKeyConfig(provider string) string {
 	switch provider {
 	case providerOpenAI:
 		return "OPENAI_API_KEY"
+	case providerAnthropic:
+		return "ANTHROPIC_API_KEY"
 	case providerNVIDIA:
 		return "NVIDIA_API_KEY"
 	case providerGemini:
@@ -568,7 +581,7 @@ func runTelegramSection(cfg *config.Manager) {
 	token := cfg.GetString("TELEGRAM_TOKEN")
 	chat := cfg.GetString("TELEGRAM_CHAT_ID")
 
-	fmt.Println(setupSection("C2", "Telegram Gateway"))
+	fmt.Println(setupSection("Telegram Gateway"))
 	fmt.Println(muted("  Current: " + telegramStatus(cfg)))
 	fmt.Println()
 
@@ -644,7 +657,7 @@ func runTelegramSection(cfg *config.Manager) {
 func runSecondarySection(cfg *config.Manager) {
 	muted := setupMuted()
 
-	fmt.Println(setupSection("KEYS", "Secondary API Keys"))
+	fmt.Println(setupSection("Secondary API Keys"))
 	fmt.Println(muted("  Navigate with space/x, confirm with enter."))
 	fmt.Println()
 
@@ -718,7 +731,7 @@ func runIdentitySection(cfg *config.Manager) {
 	operator := cfg.GetOperatorName()
 	agent := cfg.GetAgentName()
 
-	fmt.Println(setupSection("PROFILE", "Operator & Agent Identity"))
+	fmt.Println(setupSection("Operator & Agent Identity"))
 	fmt.Println(muted("  Used in headers and reports."))
 	fmt.Println()
 
@@ -742,7 +755,7 @@ func runIdentitySection(cfg *config.Manager) {
 
 // managedConfigKeys is the full set of credentials the wizard can reset.
 var managedConfigKeys = []string{
-	"OPENROUTER_API_KEY", "NVIDIA_API_KEY", "OPENAI_API_KEY", "GOOGLE_API_KEY",
+	"OPENROUTER_API_KEY", "NVIDIA_API_KEY", "OPENAI_API_KEY", "ANTHROPIC_API_KEY", "GOOGLE_API_KEY",
 	"OLLAMA_BASE_URL", "TELEGRAM_TOKEN", "TELEGRAM_CHAT_ID",
 	"OPERATOR_NAME", "AGENT_NAME",
 	"GITHUB_TOKEN", "SHODAN_API_KEY", "VIRUSTOTAL_API_KEY",
@@ -753,7 +766,7 @@ var managedConfigKeys = []string{
 // provider/model to defaults so a fresh authorised run is required.
 func runResetSection(cfg *config.Manager) {
 	muted := setupMuted()
-	fmt.Println(setupSection("RESET", "Reset Configuration"))
+	fmt.Println(setupSection("Reset Configuration"))
 	fmt.Println(WarningStyle.Render("  This clears AI provider keys, Telegram credentials and all secondary keys."))
 	fmt.Println()
 

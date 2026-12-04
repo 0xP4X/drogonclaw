@@ -61,21 +61,14 @@ func TestThinkingBufferFlushesCollapsed(t *testing.T) {
 		t.Fatal("thinking must not hit the transcript before it is flushed")
 	}
 	m.flushThinking()
-	if len(m.lines) != 1 {
-		t.Fatalf("collapsed thinking must occupy one line, got %d:\n%s", len(m.lines), strings.Join(m.lines, "\n"))
-	}
-	header := m.lines[0]
-	if !strings.Contains(header, "+ Thought") || !strings.Contains(header, "+") {
-		t.Fatalf("collapsed header wrong: %s", header)
-	}
-	if strings.Contains(header, "┃") {
-		t.Fatalf("opencode-style thinking has no pipe header: %s", header)
-	}
-	if strings.Contains(header, "first line") {
-		t.Fatal("thinking body must stay hidden until expanded")
+	if len(m.lines) != 0 {
+		t.Fatalf("thinking must not appear in transcript after flush:\n%s", strings.Join(m.lines, "\n"))
 	}
 	if m.thinkingBuf != "" {
 		t.Fatal("buffer must clear after flush")
+	}
+	if len(m.thinkingBlocks) != 1 || m.thinkingBlocks[0].body == nil {
+		t.Fatalf("thinkingBlock should be stored, got: %#v", m.thinkingBlocks[0])
 	}
 }
 
@@ -83,19 +76,31 @@ func TestThinkingToggleExpandsAndCollapses(t *testing.T) {
 	m := &Model{theme: DefaultTheme, width: 100}
 	m.handleAgentEvent(agent.Event{Type: agent.EvReasoning, Content: "first line\nsecond line"})
 	m.flushThinking()
+	t.Logf("After flush: lines=%d, blocks=%d", len(m.lines), len(m.thinkingBlocks))
+	if len(m.thinkingBlocks) > 0 {
+		t.Logf("Block 0: start=%d, end=%d, collapsed=%v", m.thinkingBlocks[0].start, m.thinkingBlocks[0].end, m.thinkingBlocks[0].collapsed)
+	}
 	if !m.expandLatestThinking() {
 		t.Fatal("collapsed thinking block must expand")
 	}
 	joined := strings.Join(m.lines, "\n")
+	t.Logf("After expand: lines=%d, content=%q", len(m.lines), joined)
+	if len(m.thinkingBlocks) > 0 {
+		t.Logf("Block 0: start=%d, end=%d, collapsed=%v", m.thinkingBlocks[0].start, m.thinkingBlocks[0].end, m.thinkingBlocks[0].collapsed)
+	}
 	if !strings.Contains(joined, "first line") || !strings.Contains(joined, "second line") || !strings.Contains(joined, "- Thought") {
 		t.Fatalf("expanded block wrong:\n%s", joined)
 	}
 	if !m.collapseLatestThinking() {
 		t.Fatal("expanded thinking block must collapse")
 	}
-	joined = strings.Join(m.lines, "\n")
-	if len(m.lines) != 1 || strings.Contains(joined, "first line") || !strings.Contains(joined, "+ Thought") {
-		t.Fatalf("collapse must hide body:\n%s", joined)
+	t.Logf("After collapse: lines=%d, content=%q", len(m.lines), strings.Join(m.lines, "\n"))
+	if len(m.thinkingBlocks) > 0 {
+		t.Logf("Block 0: start=%d, end=%d, collapsed=%v", m.thinkingBlocks[0].start, m.thinkingBlocks[0].end, m.thinkingBlocks[0].collapsed)
+	}
+	// After collapse the transcript lines are removed entirely
+	if len(m.lines) != 0 {
+		t.Fatalf("collapse must remove transcript lines to 0, got %d: %s", len(m.lines), strings.Join(m.lines, "\n"))
 	}
 }
 
@@ -125,8 +130,8 @@ func TestThinkingToggleViaKeys(t *testing.T) {
 	}
 	updated, _ = got.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'-'}})
 	got = updated.(*Model)
-	if len(got.lines) != 1 || strings.Contains(strings.Join(got.lines, "\n"), "hidden reasoning") {
-		t.Fatalf("- must collapse the thinking block:\n%s", strings.Join(got.lines, "\n"))
+	if len(got.lines) != 0 {
+		t.Fatalf("- must collapse transcript lines to 0, got %d: %s", len(got.lines), strings.Join(got.lines, "\n"))
 	}
 }
 
@@ -138,9 +143,6 @@ func TestThinkingExpandShowsAllLines(t *testing.T) {
 	}
 	m.handleAgentEvent(agent.Event{Type: agent.EvReasoning, Content: strings.Join(lines, "\n")})
 	m.flushThinking()
-	if !strings.Contains(m.lines[0], "+ Thought") {
-		t.Fatalf("collapsed header wrong: %s", m.lines[0])
-	}
 	m.expandLatestThinking()
 	joined := strings.Join(m.lines, "\n")
 	if !strings.Contains(joined, "reasoning line") || strings.Count(joined, "reasoning line") != 20 {

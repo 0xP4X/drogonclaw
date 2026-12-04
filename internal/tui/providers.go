@@ -34,6 +34,12 @@ func (m *Model) handleProvidersCommand(_ string) (*Model, tea.Cmd) {
 			baseURL:   "https://api.openai.com/v1",
 		},
 		{
+			name:      "anthropic",
+			configKey: "ANTHROPIC_API_KEY",
+			hasKey:    m.cfg.GetString("ANTHROPIC_API_KEY") != "",
+			baseURL:   "https://api.anthropic.com/v1",
+		},
+		{
 			name:      "nvidia",
 			configKey: "NVIDIA_API_KEY",
 			hasKey:    m.cfg.GetString("NVIDIA_API_KEY") != "",

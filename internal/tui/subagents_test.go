@@ -244,7 +244,7 @@ func TestRenderSubagentsPanelSmoke(t *testing.T) {
 	m.handleSubagentEvent(agent.Event{Type: agent.EvSubagentDone, TaskID: "b", TaskName: "web", Duration: 3 * time.Second, Result: "200 OK"})
 
 	out := m.renderSubagentsPanel(80, 20)
-	if !strings.Contains(out, "SUBAGENT TASKS") {
+	if !strings.Contains(out, "Subagent tasks") {
 		t.Fatalf("panel header missing: %q", out)
 	}
 	if len(m.panelSubagentHits) != 2 {
@@ -257,7 +257,7 @@ func TestRenderSubagentsPanelSmoke(t *testing.T) {
 	m.subagentSel = 0
 	m.subagentDetail = true
 	detail := m.renderSubagentsPanel(80, 20)
-	if !strings.Contains(detail, "TASK DETAIL") || !strings.Contains(detail, "TOOL CALLS") {
+	if !strings.Contains(detail, "Task detail") || !strings.Contains(detail, "Tool calls") {
 		t.Fatalf("detail view missing sections: %q", detail)
 	}
 }
@@ -277,7 +277,7 @@ func TestRenderSidebarSubagentsSmoke(t *testing.T) {
 	m.renderSidebarSubagents(addLine, &lineCount, 30, 3)
 
 	joined := strings.Join(lines, "\n")
-	if !strings.Contains(joined, "SUBAGENTS") {
+	if !strings.Contains(joined, "Subagents") {
 		t.Fatalf("sidebar section missing: %q", joined)
 	}
 	if len(m.sidebarSubagentHits) != 1 {

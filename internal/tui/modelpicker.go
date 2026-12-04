@@ -168,7 +168,7 @@ func (m *Model) applyModelSelection() {
 	m.modelName = model
 	m.pickerCurrent = model
 	m.showModelPicker = false
-	m.appendLine(ToolDoneStyle.Render(fmt.Sprintf("  [✓] Model → %s  (provider: %s)", model, m.pickerProvider)))
+	m.appendLine(ToolDoneStyle.Render(fmt.Sprintf("  ✓ Model → %s  (provider: %s)", model, m.pickerProvider)))
 	m.appendLine(HintDescStyle.Render("      Persisted to config — applies to the next LLM call immediately."))
 }
 
@@ -469,7 +469,7 @@ func (m *Model) renderModelPicker(width, height int) string {
 	filtered := m.pickerFiltered()
 	count := len(filtered)
 
-	title := lipgloss.NewStyle().Foreground(m.theme.Primary).Bold(true).Render("SELECT MODEL")
+	title := lipgloss.NewStyle().Foreground(m.theme.Primary).Bold(true).Render("Select model")
 	providerTag := lipgloss.NewStyle().Foreground(m.theme.Accent).Render(m.pickerProvider)
 	if total > 0 {
 		providerTag += lipgloss.NewStyle().Foreground(m.theme.TextDim).Render(fmt.Sprintf(" (%d models)", total))

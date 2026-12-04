@@ -37,6 +37,7 @@ func TestProviderLabel(t *testing.T) {
 	cases := map[string]string{
 		"openrouter": "OpenRouter",
 		"OPENAI":     "OpenAI",
+		"anthropic":  "Anthropic Claude",
 		"ollama":     "Ollama (local)",
 		"future-svc": "future-svc",
 	}
@@ -146,7 +147,7 @@ func TestSecondaryKeysTableSync(t *testing.T) {
 func TestProviderAPIKeyConfigMapping(t *testing.T) {
 	cases := map[string]string{
 		"openai": "OPENAI_API_KEY", "nvidia": "NVIDIA_API_KEY",
-		"gemini": "GOOGLE_API_KEY", "ollama": "OLLAMA_BASE_URL",
+		"gemini": "GOOGLE_API_KEY", "anthropic": "ANTHROPIC_API_KEY", "ollama": "OLLAMA_BASE_URL",
 		"openrouter": "OPENROUTER_API_KEY", "unknown": "OPENROUTER_API_KEY",
 	}
 	for in, want := range cases {
@@ -164,6 +165,9 @@ func TestProviderModelOptionsCurated(t *testing.T) {
 	}
 	if got := providerModelOptions("bogus-provider", r); got != nil {
 		t.Error("unknown provider should yield no model options")
+	}
+	if got := providerModelOptions("anthropic", r); len(got) < 1 || got[0].Value != "claude-sonnet-4-5" {
+		t.Errorf("anthropic curated options wrong: %+v", got)
 	}
 }
 

@@ -571,19 +571,19 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 					if tool == "" {
 						tool = "tool"
 					}
-					m.appendLine(PromptUserStyle.Render(fmt.Sprintf("  [User] %s", rawInput)))
+					m.appendLine(m.userMessageLine(rawInput))
 					if answer == "n" || answer == "no" || answer == "skip" ||
 						answer == "cancel" || answer == "deny" || answer == "reject" {
 						m.appendLine(WarningStyle.Render(fmt.Sprintf("  [✗] Skipped %s at operator's request.", tool)))
 						core.GlobalHitL.Resolve("REJECTED")
 					} else {
-						m.appendLine(ToolDoneStyle.Render("  [✓] Approved. Resuming execution..."))
+						m.appendLine(ToolDoneStyle.Render("  ✓ Approved. Resuming execution..."))
 						core.GlobalHitL.Resolve("APPROVED")
 					}
 					m.pendingApprovalTool = ""
 					m.pendingApprovalEst = ""
 				default:
-					m.appendLine(PromptUserStyle.Render(fmt.Sprintf("  [User] %s", rawInput)))
+					m.appendLine(m.userMessageLine(rawInput))
 					core.GlobalHitL.Resolve(rawInput)
 				}
 				return m, nil

@@ -353,13 +353,13 @@ func (m *Model) handleConfigSet(key, val string) (*Model, tea.Cmd) {
 		if enabled {
 			state = "AUTONOMOUS"
 		}
-		m.appendLine(ToolDoneStyle.Render(fmt.Sprintf("  [✓] Execution Mode: %s", state)))
+		m.appendLine(ToolDoneStyle.Render(fmt.Sprintf("  ✓ Execution Mode: %s", state)))
 
 	case "OPSEC", "EVASION":
 		switch strings.ToLower(val) {
 		case "off", "on", "low", "medium", "high":
 			m.opsecMgr.SetLevel(val)
-			m.appendLine(ToolDoneStyle.Render(fmt.Sprintf("  [✓] OPSEC/stealth level: %s", strings.ToUpper(string(m.opsecMgr.Level())))))
+			m.appendLine(ToolDoneStyle.Render(fmt.Sprintf("  ✓ OPSEC/stealth level: %s", strings.ToUpper(string(m.opsecMgr.Level())))))
 			m.appendLine(HintDescStyle.Render("      System prompt will include stealth directives on the next run."))
 		default:
 			m.appendLine(ErrorStyle.Render("  [✗] OPSEC level must be: off, on, low, medium, or high"))
@@ -374,7 +374,7 @@ func (m *Model) handleConfigSet(key, val string) (*Model, tea.Cmd) {
 		if enabled {
 			state = "ON"
 		}
-		m.appendLine(ToolDoneStyle.Render(fmt.Sprintf("  [✓] Isolation: %s", state)))
+		m.appendLine(ToolDoneStyle.Render(fmt.Sprintf("  ✓ Isolation: %s", state)))
 
 	case "THEME":
 		return m.handleThemeCommand(val)
@@ -398,7 +398,7 @@ func (m *Model) handleConfigSet(key, val string) (*Model, tea.Cmd) {
 				m.orch.UpdateSystemPrompt(m.promptRefresher())
 			}
 		}
-		m.appendLine(ToolDoneStyle.Render(fmt.Sprintf("  [✓] Toolset: %s", strings.ToUpper(mode))))
+		m.appendLine(ToolDoneStyle.Render(fmt.Sprintf("  ✓ Toolset: %s", strings.ToUpper(mode))))
 		if mode == "coder" {
 			m.appendLine(HintDescStyle.Render("      The model now hacks through shell_execute + files instead of curated wrappers."))
 		} else {
@@ -407,7 +407,7 @@ func (m *Model) handleConfigSet(key, val string) (*Model, tea.Cmd) {
 
 	case "AI_PROVIDER", "AI_MODEL":
 		m.cfg.Set(key, val)
-		m.appendLine(ToolDoneStyle.Render(fmt.Sprintf("  [✓] %s set to: %s", key, truncate(val, 40))))
+		m.appendLine(ToolDoneStyle.Render(fmt.Sprintf("  ✓ %s set to: %s", key, truncate(val, 40))))
 
 	default:
 		m.appendLine(WarningStyle.Render(fmt.Sprintf("  [!] Unknown setting: %s", key)))
@@ -693,7 +693,7 @@ func (m *Model) handleModelsCommand(args string) (*Model, tea.Cmd) {
 					m2.orch.GetProvider().SetModel(resolved)
 				}
 				m2.modelName = resolved
-				events <- agent.Event{Type: agent.EvDone, Content: ToolDoneStyle.Render(fmt.Sprintf("  [✓] Model: %s  (provider: %s)", resolved, providerCopy)) + "\n" + HintDescStyle.Render("      Saved to ~/.drogonclaw/config.json — takes effect immediately.")}
+				events <- agent.Event{Type: agent.EvDone, Content: ToolDoneStyle.Render(fmt.Sprintf("  ✓ Model: %s  (provider: %s)", resolved, providerCopy)) + "\n" + HintDescStyle.Render("      Saved to ~/.drogonclaw/config.json — takes effect immediately.")}
 			}()
 			return m2, cmd
 		}
@@ -702,7 +702,7 @@ func (m *Model) handleModelsCommand(args string) (*Model, tea.Cmd) {
 			m.orch.GetProvider().SetModel(arg)
 		}
 		m.modelName = arg
-		m.appendLine(ToolDoneStyle.Render(fmt.Sprintf("  [✓] Model: %s  (provider: %s)", arg, provider)))
+		m.appendLine(ToolDoneStyle.Render(fmt.Sprintf("  ✓ Model: %s  (provider: %s)", arg, provider)))
 		m.appendLine(HintDescStyle.Render("      Saved to ~/.drogonclaw/config.json — takes effect immediately."))
 		return m, nil
 	}
@@ -756,7 +756,7 @@ func (m *Model) handleThemeCommand(args string) (*Model, tea.Cmd) {
 	m.theme = theme
 	ApplyTheme(theme)
 	m.cfg.SetTheme(normalizeThemeName(name))
-	m.appendLine(ToolDoneStyle.Render(fmt.Sprintf("  [✓] Theme: %s", normalizeThemeName(name))))
+	m.appendLine(ToolDoneStyle.Render(fmt.Sprintf("  ✓ Theme: %s", normalizeThemeName(name))))
 	return m, nil
 }
 
@@ -914,7 +914,7 @@ func (m *Model) handleModeCommand(args string) {
 			m.appendLine(HintDescStyle.Render(fmt.Sprintf("      /mode %-20s", name)))
 		}
 		if m.activeMode != "" {
-			m.appendLine(StatusOnStyle.Render(fmt.Sprintf("  [✓] Active methodology: %s", m.activeMode)))
+			m.appendLine(StatusOnStyle.Render(fmt.Sprintf("  ✓ Active methodology: %s", m.activeMode)))
 		} else {
 			m.appendLine(StatusOffStyle.Render("  [○] No methodology active. Type /mode <name> to activate."))
 		}

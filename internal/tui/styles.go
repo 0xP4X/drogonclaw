@@ -37,8 +37,34 @@ type Theme struct {
 	BorderSubtle lipgloss.Color
 }
 
-// DefaultTheme is the dark theme matching OpenCode's style
+// DefaultTheme is Ember: a warm charcoal console with one signal colour. The
+// brand, the active prompt and the agent gutter share the ember accent; state
+// colours are reserved for state.
 var DefaultTheme = Theme{
+	Primary:   lipgloss.Color("#ff7a45"),
+	Secondary: lipgloss.Color("#8fd19e"),
+	Accent:    lipgloss.Color("#7fb8d8"),
+
+	Success: lipgloss.Color("#8fd19e"),
+	Warning: lipgloss.Color("#e8b04a"),
+	Error:   lipgloss.Color("#ff6b5e"),
+	Info:    lipgloss.Color("#7fb8d8"),
+
+	Text:      lipgloss.Color("#ebe6dc"),
+	TextMuted: lipgloss.Color("#a39d91"),
+	TextDim:   lipgloss.Color("#6b665c"),
+
+	Background:        lipgloss.Color("#13120f"),
+	BackgroundPanel:   lipgloss.Color("#1b1915"),
+	BackgroundSurface: lipgloss.Color("#242119"),
+
+	Border:       lipgloss.Color("#3a352d"),
+	BorderActive: lipgloss.Color("#ff7a45"),
+	BorderSubtle: lipgloss.Color("#2a2620"),
+}
+
+// GitHubTheme is the previous default dark palette, kept as the "github" theme.
+var GitHubTheme = Theme{
 	Primary:   lipgloss.Color("#58a6ff"),
 	Secondary: lipgloss.Color("#3fb950"),
 	Accent:    lipgloss.Color("#79c0ff"),
@@ -160,6 +186,8 @@ var GruvboxTheme = Theme{
 // Themes registry — single source of truth for theme names
 var Themes = map[string]Theme{
 	"dark":    DefaultTheme,
+	"ember":   DefaultTheme,
+	"github":  GitHubTheme,
 	"light":   LightTheme,
 	"dracula": DraculaTheme,
 	"nord":    NordTheme,
@@ -277,14 +305,17 @@ func ApplyTheme(t Theme) {
 	AgentResponseStyle = lipgloss.NewStyle().Foreground(t.Text).PaddingLeft(1)
 	AgentDividerStyle = lipgloss.NewStyle().Foreground(t.Border)
 
-	ToolStartStyle = lipgloss.NewStyle().Foreground(t.Accent).Bold(true).MarginTop(1)
+	ToolStartStyle = lipgloss.NewStyle().Foreground(t.Accent).Bold(true)
 	ToolBorderStyle = lipgloss.NewStyle().Foreground(t.Border)
-	ToolErrorStyle = lipgloss.NewStyle().Foreground(t.Error).Bold(true).MarginTop(1)
-	ToolDoneStyle = lipgloss.NewStyle().Foreground(t.Success).Bold(true).MarginTop(1)
-	ToolArgsStyle = lipgloss.NewStyle().Foreground(t.TextMuted).Italic(true).MarginLeft(2)
-	ToolOutputStyle = lipgloss.NewStyle().Foreground(t.TextMuted).MarginLeft(2)
-	ToolOutputSuccessStyle = lipgloss.NewStyle().Foreground(t.Secondary).MarginLeft(2)
-	ToolOutputErrorStyle = lipgloss.NewStyle().Foreground(t.Error).MarginLeft(2)
+	ToolErrorStyle = lipgloss.NewStyle().Foreground(t.Error).Bold(true)
+	ToolDoneStyle = lipgloss.NewStyle().Foreground(t.Success).Bold(true)
+	ToolArgsStyle = lipgloss.NewStyle().Foreground(t.TextMuted).Italic(true)
+	ToolOutputStyle = lipgloss.NewStyle().Foreground(t.TextMuted)
+	ToolOutputSuccessStyle = lipgloss.NewStyle().Foreground(t.Secondary)
+	ToolOutputErrorStyle = lipgloss.NewStyle().Foreground(t.Error)
+	ToolRailStyle = lipgloss.NewStyle().Foreground(t.Border)
+	AgentGutterStyle = lipgloss.NewStyle().Foreground(t.Primary).Bold(true)
+	SectionLabelStyle = lipgloss.NewStyle().Foreground(t.TextDim)
 
 	PromptBorderStyle = lipgloss.NewStyle().Foreground(t.Primary).Bold(true)
 	PromptAliasStyle = lipgloss.NewStyle().Foreground(t.Primary).Bold(true)
@@ -521,8 +552,7 @@ var (
 var (
 	ToolStartStyle = lipgloss.NewStyle().
 			Foreground(ColorCyan).
-			Bold(true).
-			MarginTop(1)
+			Bold(true)
 
 	ToolBorderStyle = lipgloss.NewStyle().
 			Foreground(ColorBorder)
