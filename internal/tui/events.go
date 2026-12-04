@@ -9,6 +9,7 @@ import (
 	"github.com/0xP4X/drogonclaw-go/internal/agent"
 	"github.com/charmbracelet/bubbles/textarea"
 	tea "github.com/charmbracelet/bubbletea"
+	"github.com/charmbracelet/lipgloss"
 )
 
 type WelcomeBannerMsg struct {
@@ -60,7 +61,7 @@ func (m *Model) handleAgentEvent(ev agent.Event) []tea.Cmd {
 		m.phase = phaseFromStatus(ev.Content, m.phase)
 		m.phaseDetail = ev.Content
 		if strings.HasPrefix(ev.Content, "[SUBAGENT:") || strings.HasPrefix(ev.Content, "[PARALLEL]") {
-			badge := SubagentBadgeStyle.Render("SUBAGENT")
+			badge := SubagentBadgeStyle.Render("subagent")
 			txt := SubagentTextStyle.Render(" " + ev.Content)
 			m.appendLine(fmt.Sprintf("%s %s", badge, txt))
 		}
@@ -72,7 +73,7 @@ func (m *Model) handleAgentEvent(ev agent.Event) []tea.Cmd {
 		}
 		m.pendingApprovalTool = ev.Tool
 		m.pendingApprovalEst = est
-		m.appendLine(WarningStyle.Render(fmt.Sprintf("  [approval] %s may take ~%s. Type y/n or Enter to run:", ev.Tool, est)))
+		m.appendLine(WarningStyle.Render(fmt.Sprintf("  ⏺ Approval needed: %s may take ~%s. Type y/n or press Enter to run.", ev.Tool, est)))
 		m.phase = "waiting"
 		m.phaseDetail = fmt.Sprintf("approval: %s", ev.Tool)
 
@@ -109,15 +110,13 @@ func (m *Model) handleAgentEvent(ev agent.Event) []tea.Cmd {
 			m.updateToolDetail(ev.Tool, ev.Args, m.toolStartTime)
 		}
 
-		m.appendLine(ToolStartStyle.Render(fmt.Sprintf("▶ %s", ev.Tool)))
-		if ev.Args != "" {
-			m.appendLine(ToolArgsStyle.Render(fmt.Sprintf("  %s", ev.Args)))
-		}
+		// Compact: single start row without args in transcript
+		m.appendLine(ToolStartStyle.Render(glyphBullet + " " + ev.Tool))
 		m.activeToolLine = len(m.lines) - 1
 
 	case agent.EvToolDone:
 		m.activeToolName = ""
-		m.lastToolResult = summarizeResult(ev.Result, 220)
+		m.lastToolResult = ev.Result // Store full raw output for detail view
 		m.phase = "verifying"
 		m.phaseDetail = ev.Tool
 		elapsed := time.Since(m.toolStartTime)
@@ -139,6 +138,7 @@ func (m *Model) handleAgentEvent(ev agent.Event) []tea.Cmd {
 
 		// Detect and log findings (task-list management is bookkeeping, not
 		// evidence — its checklist text must never be mined for findings).
+		var newFindings []string
 		if ev.Tool != "todo_write" {
 			findings := detectFindings(ev.Result, ev.Tool)
 			for _, finding := range findings {
@@ -149,14 +149,25 @@ func (m *Model) handleAgentEvent(ev agent.Event) []tea.Cmd {
 				// evidence line and where it came from, instead of a generic encapsulated badge.
 				entry := fmt.Sprintf("[%s] %s (source: %s)", strings.ToUpper(finding.Type), finding.Description, finding.Source)
 				m.findings = append(m.findings, entry)
+				newFindings = append(newFindings, entry)
 				m.findingCount++
 			}
 		}
 
+		// Replace start row with compact completion row
+		completionLine := ""
+		dur := elapsed.Round(10 * time.Millisecond).String()
+		bullet, mark := m.theme.Success, glyphDone
 		if isError {
-			m.appendLine(ToolErrorStyle.Render(fmt.Sprintf("✗ %s (%s)", ev.Tool, elapsed.Round(10*time.Millisecond))))
+			bullet, mark = m.theme.Error, glyphFail
+		}
+		completionLine = lipgloss.NewStyle().Foreground(bullet).Render(glyphBullet) + " " +
+			lipgloss.NewStyle().Foreground(m.theme.Text).Bold(true).Render(ev.Tool) +
+			HintDescStyle.Render("  "+mark+" "+dur)
+		if m.activeToolLine >= 0 && m.activeToolLine < len(m.lines) {
+			m.lines[m.activeToolLine] = completionLine
 		} else {
-			m.appendLine(ToolDoneStyle.Render(fmt.Sprintf("✓ %s (%s)", ev.Tool, elapsed.Round(10*time.Millisecond))))
+			m.appendLine(completionLine)
 		}
 
 		if ev.Tool == "todo_write" {
@@ -168,13 +179,77 @@ func (m *Model) handleAgentEvent(ev agent.Event) []tea.Cmd {
 				m.appendLine(row)
 			}
 		} else {
+			// Compact output preview: meaningful evidence/error lines only, max 4 lines
 			outputLines := sanitizeToolOutputLines(ev.Result)
 			if len(outputLines) > 0 {
-				for _, line := range outputLines {
-					line = strings.TrimLeft(line, " \t")
-					styledLine := colorizeOutputLine(truncateLine(stripXMLTags(line)))
-					m.appendLine(styledLine)
+				// If output was collapsed, we want to show head + collapse summary + tail
+				// but limited to a reasonable number of lines total
+				if len(outputLines) > 6 {
+					// Keep head (3), collapse summary (1), tail (2) = 6 lines max
+					head := outputLines[:3]
+					tail := outputLines[len(outputLines)-2:]
+					// Find the collapse summary line
+					var collapseLine string
+					for _, l := range outputLines[3 : len(outputLines)-2] {
+						if strings.Contains(l, "lines collapsed") {
+							collapseLine = l
+							break
+						}
+					}
+					outputLines = head
+					if collapseLine != "" {
+						outputLines = append(outputLines, collapseLine)
+					}
+					outputLines = append(outputLines, tail...)
+				} else if len(outputLines) > 4 {
+					outputLines = outputLines[:4]
 				}
+				for i, line := range outputLines {
+					line = strings.TrimLeft(line, " \t")
+					// Redact credentials in output preview
+					line = redactCredential(line)
+					styledLine := colorizeOutputLine(truncateLine(stripXMLTags(line)))
+					m.appendLine(toolOutputPrefix(i == 0) + styledLine)
+				}
+			}
+		}
+
+		// Inline findings as evidence-first rows (compact)
+		if len(newFindings) > 0 {
+			for _, f := range newFindings {
+				// f is "[TYPE] description (source: tool)"
+				display, source := splitFinding(f)
+				evidence := display
+				if idx := strings.Index(display, "] "); idx >= 0 {
+					evidence = strings.TrimSpace(display[idx+2:])
+				}
+				if evidence == "" {
+					evidence = display
+				}
+				low := strings.ToLower(f)
+				var badge string
+				// Classify by finding type prefix ("[TYPE] ...") rather than
+				// substring matching, which false-positives on tool names that
+				// happen to contain "rce" (e.g. "run_sqlmap" → "source" → "rce").
+				switch {
+				case strings.HasPrefix(low, "[flag]"):
+					badge = StatusOnStyle.Render("🚩 FLAG")
+				case strings.HasPrefix(low, "[vulnerability]"):
+					badge = StatusAlertStyle.Render("⚡ VULN")
+				case strings.HasPrefix(low, "[credential]"):
+					badge = WarningStyle.Render("🔑 CRED")
+				case strings.Contains(low, "flag{") || strings.Contains(low, "ctf{"):
+					badge = StatusOnStyle.Render("🚩 FLAG")
+				case strings.Contains(low, "cve-"):
+					badge = StatusAlertStyle.Render("⚡ VULN")
+				default:
+					badge = InfoStyle.Render("🔍 INFO")
+				}
+				srcHint := ""
+				if source != "" {
+					srcHint = HintDescStyle.Render(fmt.Sprintf(" ← %s", source))
+				}
+				m.appendLine(toolOutputPrefix(false) + fmt.Sprintf("%s %s%s", badge, truncate(evidence, 96), srcHint))
 			}
 		}
 
@@ -225,7 +300,7 @@ func (m *Model) handleAgentEvent(ev agent.Event) []tea.Cmd {
 		m.phase = "error"
 		m.phaseDetail = ev.Content
 		m.lastPlan = nil
-		m.appendLine(ErrorStyle.Render(fmt.Sprintf("  [error] %s", ev.Content)))
+		m.appendLine(ErrorStyle.Render(fmt.Sprintf("  ✗ %s", ev.Content)))
 		m.executing = false
 		m.cancelFn = nil
 		m.updateViewportContent()
@@ -271,21 +346,10 @@ func (m *Model) flushThinking() {
 		return
 	}
 	b := &thinkingBlock{body: body, collapsed: true}
-	b.start = len(m.lines)
-	m.lines = append(m.lines, m.thinkingHeader(true))
-	b.end = b.start + 1
 	m.thinkingBlocks = append(m.thinkingBlocks, b)
 	if len(m.thinkingBlocks) > maxThinkingBlocks {
 		m.thinkingBlocks = m.thinkingBlocks[len(m.thinkingBlocks)-maxThinkingBlocks:]
 	}
-	if len(m.lines) > maxOutputLines {
-		overflow := len(m.lines) - maxOutputLines
-		m.lines = truncateOutput(m.lines)
-		m.reconcileThinkingBlocks(overflow)
-		m.invalidateWrapCache()
-		m.invalidateSubagentLineIndices()
-	}
-	m.updateViewportContent()
 }
 
 // renderInlineFindingsBadges renders findings inline after each run with the
@@ -308,13 +372,20 @@ func (m *Model) renderInlineFindingsBadges(newFindings []string) string {
 		}
 		low := strings.ToLower(f)
 		var badge string
+		// Classify by finding type prefix ("[TYPE] ...") rather than
+		// substring matching, which false-positives on tool names that
+		// happen to contain "rce" (e.g. "run_sqlmap" → "source" → "rce").
 		switch {
-		case strings.Contains(low, "[flag]") || strings.Contains(low, "flag{") || strings.Contains(low, "ctf{"):
+		case strings.HasPrefix(low, "[flag]"):
 			badge = StatusOnStyle.Render("🚩 FLAG")
-		case strings.Contains(low, "[vulnerability]") || strings.Contains(low, "cve-") || strings.Contains(low, "rce") || strings.Contains(low, "sqli"):
+		case strings.HasPrefix(low, "[vulnerability]"):
 			badge = StatusAlertStyle.Render("⚡ VULN")
-		case strings.Contains(low, "[credential]") || strings.Contains(low, "password") || strings.Contains(low, "hash"):
+		case strings.HasPrefix(low, "[credential]"):
 			badge = WarningStyle.Render("🔑 CRED")
+		case strings.Contains(low, "flag{") || strings.Contains(low, "ctf{"):
+			badge = StatusOnStyle.Render("🚩 FLAG")
+		case strings.Contains(low, "cve-"):
+			badge = StatusAlertStyle.Render("⚡ VULN")
 		default:
 			badge = InfoStyle.Render("🔍 INFO")
 		}

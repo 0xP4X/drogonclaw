@@ -65,6 +65,7 @@ func TestMouseClickTogglesThinkingBlock(t *testing.T) {
 	m.viewport.YOffset = 0
 
 	y := m.contentTopY() + 2
+	t.Logf("Before first click: lines=%v, blocks[0].start=%d, blocks[0].end=%d, collapsed=%v", m.lines, m.thinkingBlocks[0].start, m.thinkingBlocks[0].end, m.thinkingBlocks[0].collapsed)
 	next, _ := m.Update(tea.MouseMsg{X: 4, Y: y, Action: tea.MouseActionPress, Button: tea.MouseButtonLeft})
 	m = next.(*Model)
 	if m.selActive {
@@ -76,9 +77,11 @@ func TestMouseClickTogglesThinkingBlock(t *testing.T) {
 	if !strings.Contains(strings.Join(m.lines, "\n"), "detail one") {
 		t.Fatalf("expanded body missing: %v", m.lines)
 	}
+	t.Logf("After first click: lines=%v, blocks[0].start=%d, blocks[0].end=%d, collapsed=%v", m.lines, m.thinkingBlocks[0].start, m.thinkingBlocks[0].end, m.thinkingBlocks[0].collapsed)
 
 	next, _ = m.Update(tea.MouseMsg{X: 4, Y: y, Action: tea.MouseActionPress, Button: tea.MouseButtonLeft})
 	m = next.(*Model)
+	t.Logf("After second click: lines=%v, blocks[0].start=%d, blocks[0].end=%d, collapsed=%v", m.lines, m.thinkingBlocks[0].start, m.thinkingBlocks[0].end, m.thinkingBlocks[0].collapsed)
 	if !m.thinkingBlocks[0].collapsed {
 		t.Fatal("second click must collapse the Thought block")
 	}

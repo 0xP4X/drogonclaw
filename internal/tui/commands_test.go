@@ -78,7 +78,7 @@ func TestHandleSlashCommandBareSlashShowsHelp(t *testing.T) {
 	if len(m.lines) == 0 {
 		t.Fatal("expected help output appended to the transcript")
 	}
-	if !strings.Contains(strings.Join(m.lines, "\n"), "COMMAND REFERENCE") {
+	if !strings.Contains(strings.Join(m.lines, "\n"), "Command reference") {
 		t.Error("bare '/' did not render the command reference")
 	}
 }

@@ -422,7 +422,7 @@ func (m *Model) renderSidebarSubagents(addLine func(string) bool, lineCount *int
 	if !addLine("") {
 		return
 	}
-	title := lipgloss.NewStyle().Foreground(m.theme.TextMuted).Bold(true).Render("SUBAGENTS")
+	title := lipgloss.NewStyle().Foreground(m.theme.TextMuted).Bold(true).Render("Subagents")
 	rule := lipgloss.NewStyle().Foreground(m.theme.BorderSubtle).Render(strings.Repeat("─", max(4, innerWidth-1)))
 	if !addLine(title) || !addLine(rule) {
 		return
@@ -490,7 +490,7 @@ func (m *Model) renderSubagentsPanel(width, height int) string {
 	}
 
 	var lines []string
-	header := lipgloss.NewStyle().Foreground(m.theme.Primary).Bold(true).Render("SUBAGENT TASKS")
+	header := lipgloss.NewStyle().Foreground(m.theme.Primary).Bold(true).Render("Subagent tasks")
 	hint := lipgloss.NewStyle().Foreground(m.theme.TextDim).Render("↑↓ select · Enter details · Esc close")
 	lines = append(lines, "  "+header+"  "+hint)
 	lines = append(lines, lipgloss.NewStyle().Foreground(m.theme.BorderSubtle).Render("  "+strings.Repeat("─", max(4, width-6))))
@@ -542,7 +542,7 @@ func (m *Model) renderSubagentsPanel(width, height int) string {
 func (m *Model) renderSubagentDetail(width, height int, run *SubagentRun) string {
 	w := max(20, width-6)
 	var lines []string
-	title := lipgloss.NewStyle().Foreground(m.theme.Primary).Bold(true).Render("TASK DETAIL")
+	title := lipgloss.NewStyle().Foreground(m.theme.Primary).Bold(true).Render("Task detail")
 	hint := lipgloss.NewStyle().Foreground(m.theme.TextDim).Render("Esc back")
 	lines = append(lines, "  "+title+"  "+hint, "")
 	lines = append(lines, fmt.Sprintf("  %s %s",
@@ -570,7 +570,7 @@ func (m *Model) renderSubagentDetail(width, height int, run *SubagentRun) string
 		}
 		lines = append(lines, "  "+lipgloss.NewStyle().Foreground(m.theme.TextMuted).Render(truncate(phase, w)))
 	} else {
-		lines = append(lines, "  "+lipgloss.NewStyle().Foreground(m.theme.TextMuted).Bold(true).Render("TOOL CALLS"))
+		lines = append(lines, "  "+lipgloss.NewStyle().Foreground(m.theme.TextMuted).Bold(true).Render("Tool calls"))
 		for _, call := range run.Calls {
 			glyphStyle := lipgloss.NewStyle().Foreground(m.theme.Secondary)
 			glyph := "✓"
@@ -628,7 +628,7 @@ func (m *Model) renderSubagentDetail(width, height int, run *SubagentRun) string
 // contentTopY is the absolute terminal row where the content area begins
 // (header + horizontal rule occupy rows 0 and 1).
 func (m *Model) contentTopY() int {
-	return 2
+	return 0
 }
 
 // invalidateSubagentLineIndices drops in-place line references after the

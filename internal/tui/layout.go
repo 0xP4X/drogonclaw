@@ -55,6 +55,10 @@ func calculateLayout(width, height, fixedHeight int) tuiLayout {
 }
 
 func calculateLayoutWithSidebar(width, height int, showSidebar bool) tuiLayout {
+	return calculateLayoutWithChrome(width, height, showSidebar, defaultChrome)
+}
+
+func calculateLayoutWithChrome(width, height int, showSidebar bool, reservedLines int) tuiLayout {
 	width = max(1, width)
 	height = max(1, height)
 
@@ -67,9 +71,6 @@ func calculateLayoutWithSidebar(width, height int, showSidebar bool) tuiLayout {
 		footerHeight: footerHeight,
 		inputHeight:  1,
 	}
-
-	// View() layout: header(1) + hline(1) + content + hline(1) + status(1) + hline(1) + input(1) = 6 fixed lines
-	reservedLines := 6
 
 	if showSidebar && width >= sidebarMinWidth+20 {
 		l.sidebarWidth = min(sidebarMaxWidth, width/3) + sidebarPadX*2 + 1

@@ -112,14 +112,14 @@ func TestModelPickerRenderAndMouseApply(t *testing.T) {
 	m.pickerSel = 1
 
 	out := m.renderModelPicker(80, 20)
-	if !strings.Contains(out, "SELECT MODEL") || !strings.Contains(out, "nvidia") {
+	if !strings.Contains(out, "Select model") || !strings.Contains(out, "nvidia") {
 		t.Fatalf("picker header missing: %q", out)
 	}
 	if len(m.pickerHits) != 3 {
 		t.Fatalf("expected 3 clickable entries, got %d", len(m.pickerHits))
 	}
-	if m.pickerHits[0].Row != 7 {
-		t.Fatalf("first model row should be at absolute y=7, got %d", m.pickerHits[0].Row)
+	if m.pickerHits[0].Row != 5 {
+		t.Fatalf("first model row should be at absolute y=5, got %d", m.pickerHits[0].Row)
 	}
 	if m.pickerHits[0].Row != m.pickerHits[1].Row || m.pickerHits[1].Row != m.pickerHits[2].Row {
 		t.Fatalf("3-column grid must place the first three models on one row: %+v", m.pickerHits)
