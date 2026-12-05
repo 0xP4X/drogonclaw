@@ -559,7 +559,7 @@ func (m *Model) handleFindingsSummary() (*Model, tea.Cmd) {
 		return m, nil
 	}
 
-	const evidenceW = 64
+	const evidenceW = 120
 	m.appendLine("")
 	m.appendLine(m.theme.HeaderStyle().Render(fmt.Sprintf("  Findings (%d)", len(m.findings))))
 	m.appendLine("")

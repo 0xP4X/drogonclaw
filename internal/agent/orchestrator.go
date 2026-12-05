@@ -1366,6 +1366,10 @@ func (o *Orchestrator) ExecuteChat(ctx context.Context, userMsg string, events c
 		return err
 	}
 
+	if strings.TrimSpace(finalContent) == "" {
+		events <- Event{Type: EvError, Content: "The model returned an empty reply. Try again, or pick another model with /models."}
+		return nil
+	}
 	events <- Event{Type: EvDone, Content: finalContent}
 	o.history = append(o.history,
 		openai.UserMessage(userMsg),

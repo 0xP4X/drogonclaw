@@ -159,7 +159,7 @@ func TestTodoWriteToolDoneSkipsFindings(t *testing.T) {
 	if m.findingCount != 0 {
 		t.Fatalf("task-list bookkeeping must never yield findings, got %d", m.findingCount)
 	}
-	m.handleAgentEvent(agent.Event{Type: agent.EvToolDone, Tool: "run_nmap", Result: "PORT 22/tcp open ssh"})
+	m.handleAgentEvent(agent.Event{Type: agent.EvToolDone, Tool: "run_nmap", Result: "22/tcp open ssh"})
 	if m.findingCount == 0 {
 		t.Fatal("scanner output must still produce findings")
 	}

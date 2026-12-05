@@ -481,7 +481,7 @@ func extractFindings(name, out string) []string {
 	switch {
 	case strings.Contains(low, "is vulnerable") || reParamVuln.MatchString(low):
 		f = append(f, "vuln:confirmed")
-	case reOpenPort.MatchString(out):
+	case reOpenPort.MatchString(out) || reNmapOpenPort.MatchString(out):
 		f = append(f, "port:open")
 	case exploitMarkersPresent(low):
 		f = append(f, "exploit:confirmed")

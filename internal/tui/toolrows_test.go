@@ -89,8 +89,8 @@ func TestFindingEvidenceFirst(t *testing.T) {
 	m := &Model{theme: DefaultTheme, width: 100}
 
 	// Tool completes with vulnerability finding
-	m.handleAgentEvent(agent.Event{Type: agent.EvToolStart, Tool: "nuclei"})
-	m.handleAgentEvent(agent.Event{Type: agent.EvToolDone, Tool: "nuclei", Result: "[+] CVE-2024-1234: SQL Injection in /search"})
+	m.handleAgentEvent(agent.Event{Type: agent.EvToolStart, Tool: "run_nuclei"})
+	m.handleAgentEvent(agent.Event{Type: agent.EvToolDone, Tool: "run_nuclei", Result: "[+] CVE-2024-1234: SQL Injection in /search"})
 
 	joined := strings.Join(m.lines, "\n")
 

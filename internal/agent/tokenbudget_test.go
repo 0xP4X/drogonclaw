@@ -67,3 +67,27 @@ func TestToolResultMessageCarriesCallIDAndContent(t *testing.T) {
 		t.Fatalf("content = %q, want the tool output", got)
 	}
 }
+
+func TestProviderSafeDropsEmptyAssistantMessages(t *testing.T) {
+	withCalls := openai.ChatCompletionMessageParamUnion{OfAssistant: &openai.ChatCompletionAssistantMessageParam{
+		ToolCalls: []openai.ChatCompletionMessageToolCallParam{{ID: "c1", Function: openai.ChatCompletionMessageToolCallFunctionParam{Name: "x", Arguments: "{}"}}},
+	}}
+	msgs := []openai.ChatCompletionMessageParamUnion{
+		openai.SystemMessage("sys"),
+		openai.UserMessage("hi"),
+		openai.AssistantMessage(""),
+		openai.AssistantMessage("   "),
+		openai.AssistantMessage("hello"),
+		withCalls,
+		openai.UserMessage("again"),
+	}
+	out := providerSafe(msgs)
+	if len(out) != 5 {
+		t.Fatalf("expected 5 messages after filtering, got %d", len(out))
+	}
+	for _, m := range out {
+		if isEmptyAssistant(m) {
+			t.Fatal("an empty assistant message survived filtering")
+		}
+	}
+}
