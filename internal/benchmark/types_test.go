@@ -100,7 +100,7 @@ func TestScanEventsCancelsAndDrainsAfterFlag(t *testing.T) {
 	close(events)
 
 	canceled := false
-	solved, flag, turns := scanEvents(events, Challenge{}, func() { canceled = true })
+	solved, flag, turns := scanEvents(events, Challenge{}, func() { canceled = true }, nil)
 	if !solved || flag != "flag{bench_scan}" {
 		t.Fatalf("scanEvents = solved=%v flag=%q, want the flag", solved, flag)
 	}
