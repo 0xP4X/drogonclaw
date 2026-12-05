@@ -96,7 +96,7 @@ func TestFindingEvidenceFirst(t *testing.T) {
 
 	// Finding should be evidence-first: type/severity + evidence + source
 	// Format: "[VULNERABILITY] CVE-2024-1234: SQL Injection in /search (source: run_nuclei)"
-	if !strings.Contains(joined, "VULNERABILITY") && !strings.Contains(joined, "VULN") {
+	if !strings.Contains(joined, "vulnerability") && !strings.Contains(joined, "VULN") {
 		t.Fatalf("Finding must show type/severity: %v", m.lines)
 	}
 	if !strings.Contains(joined, "CVE-2024-1234") {
@@ -130,7 +130,7 @@ func TestFindingCredentialRedaction(t *testing.T) {
 	}
 
 	// But finding entry must also be redacted
-	if !strings.Contains(joined, "CREDENTIAL") && !strings.Contains(joined, "CRED") {
+	if !strings.Contains(joined, "credential") && !strings.Contains(joined, "CRED") {
 		t.Fatalf("Finding must show credential type: %v", m.lines)
 	}
 }

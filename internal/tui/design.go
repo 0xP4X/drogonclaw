@@ -1,8 +1,11 @@
 package tui
 
 import (
+	"fmt"
+	"regexp"
 	"strings"
 
+	"github.com/0xP4X/drogonclaw-go/internal/agent"
 	"github.com/charmbracelet/lipgloss"
 	"github.com/charmbracelet/x/ansi"
 )
@@ -123,4 +126,64 @@ func (m *Model) toolRow(bullet lipgloss.Color, label, detail, meta string, faile
 		row += "  " + style.Render(meta)
 	}
 	return row
+}
+
+// findingKind classifies a stored finding "[TYPE] description (source: tool)"
+// by its type prefix, not by substring, so tool names cannot cause false hits.
+func findingKind(f string) string {
+	low := strings.ToLower(f)
+	switch {
+	case strings.HasPrefix(low, "[flag]") || strings.Contains(low, "flag{") || strings.Contains(low, "ctf{"):
+		return "flag"
+	case strings.HasPrefix(low, "[vulnerability]") || strings.Contains(low, "cve-"):
+		return "vuln"
+	case strings.HasPrefix(low, "[credential]"):
+		return "cred"
+	default:
+		return "info"
+	}
+}
+
+var findingSourceRe = regexp.MustCompile(`\(source:\s*([^)]*)\)`)
+
+// findingSummary condenses the findings one tool call produced into a single
+// line: counts by kind, the first piece of evidence, and where to see the rest.
+// Long scans stay readable instead of printing one row per match.
+func (m *Model) findingSummary(findings []string) string {
+	counts := map[string]int{}
+	for _, f := range findings {
+		counts[findingKind(f)]++
+	}
+	var parts []string
+	add := func(kind, one, many string, style lipgloss.Style) {
+		if n := counts[kind]; n > 0 {
+			word := one
+			if n > 1 {
+				word = fmt.Sprintf("%d %s", n, many)
+			} else {
+				word = fmt.Sprintf("1 %s", one)
+			}
+			parts = append(parts, style.Render(word))
+		}
+	}
+	add("flag", "flag", "flags", StatusOnStyle)
+	add("vuln", "vulnerability", "vulnerabilities", StatusAlertStyle)
+	add("cred", "credential", "credentials", WarningStyle)
+	add("info", "finding", "findings", InfoStyle)
+
+	first := findings[0]
+	source := ""
+	if m := findingSourceRe.FindStringSubmatch(first); m != nil {
+		source = agent.ToolLabel(strings.TrimSpace(m[1]))
+	}
+	display := strings.TrimSpace(findingSourceRe.ReplaceAllString(first, ""))
+	evidence := display
+	if idx := strings.Index(display, "] "); idx >= 0 {
+		evidence = strings.TrimSpace(display[idx+2:])
+	}
+	line := strings.Join(parts, "  ") + "  " + truncate(evidence, 72)
+	if source != "" {
+		line += HintDescStyle.Render("  ← " + source)
+	}
+	return line + HintDescStyle.Render("  · /findings")
 }

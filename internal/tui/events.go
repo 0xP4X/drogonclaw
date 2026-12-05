@@ -72,9 +72,9 @@ func (m *Model) handleAgentEvent(ev agent.Event) []tea.Cmd {
 		}
 		m.pendingApprovalTool = ev.Tool
 		m.pendingApprovalEst = est
-		m.appendLine(WarningStyle.Render(fmt.Sprintf("  ⏺ Approval needed: %s may take ~%s. Type y/n or press Enter to run.", ev.Tool, est)))
+		m.appendLine(WarningStyle.Render(fmt.Sprintf("  ⏺ Approval needed: %s may take ~%s. Type y/n or press Enter to run.", agent.ToolLabel(ev.Tool), est)))
 		m.phase = "waiting"
-		m.phaseDetail = fmt.Sprintf("approval: %s", ev.Tool)
+		m.phaseDetail = fmt.Sprintf("approval: %s", agent.ToolLabel(ev.Tool))
 
 	case agent.EvToolStart:
 		m.flushThinking()
@@ -89,7 +89,7 @@ func (m *Model) handleAgentEvent(ev agent.Event) []tea.Cmd {
 		m.activeToolName = ev.Tool
 		m.lastTool = ev.Tool
 		m.phase = "executing"
-		m.phaseDetail = ev.Tool
+		m.phaseDetail = agent.ToolLabel(ev.Tool)
 		m.toolStartTime = time.Now()
 		m.stepCount++
 
@@ -118,7 +118,7 @@ func (m *Model) handleAgentEvent(ev agent.Event) []tea.Cmd {
 		m.activeToolName = ""
 		m.lastToolResult = ev.Result // Store full raw output for detail view
 		m.phase = "verifying"
-		m.phaseDetail = ev.Tool
+		m.phaseDetail = agent.ToolLabel(ev.Tool)
 		elapsed := time.Since(m.toolStartTime)
 		m.toolCount++ // track total tool executions
 
@@ -213,43 +213,8 @@ func (m *Model) handleAgentEvent(ev agent.Event) []tea.Cmd {
 			}
 		}
 
-		// Inline findings as evidence-first rows (compact)
 		if len(newFindings) > 0 {
-			for _, f := range newFindings {
-				// f is "[TYPE] description (source: tool)"
-				display, source := splitFinding(f)
-				evidence := display
-				if idx := strings.Index(display, "] "); idx >= 0 {
-					evidence = strings.TrimSpace(display[idx+2:])
-				}
-				if evidence == "" {
-					evidence = display
-				}
-				low := strings.ToLower(f)
-				var badge string
-				// Classify by finding type prefix ("[TYPE] ...") rather than
-				// substring matching, which false-positives on tool names that
-				// happen to contain "rce" (e.g. "run_sqlmap" → "source" → "rce").
-				switch {
-				case strings.HasPrefix(low, "[flag]"):
-					badge = StatusOnStyle.Render("🚩 FLAG")
-				case strings.HasPrefix(low, "[vulnerability]"):
-					badge = StatusAlertStyle.Render("⚡ VULN")
-				case strings.HasPrefix(low, "[credential]"):
-					badge = WarningStyle.Render("🔑 CRED")
-				case strings.Contains(low, "flag{") || strings.Contains(low, "ctf{"):
-					badge = StatusOnStyle.Render("🚩 FLAG")
-				case strings.Contains(low, "cve-"):
-					badge = StatusAlertStyle.Render("⚡ VULN")
-				default:
-					badge = InfoStyle.Render("🔍 INFO")
-				}
-				srcHint := ""
-				if source != "" {
-					srcHint = HintDescStyle.Render(fmt.Sprintf(" ← %s", source))
-				}
-				m.appendLine(toolOutputPrefix(false) + fmt.Sprintf("%s %s%s", badge, truncate(evidence, 96), srcHint))
-			}
+			m.appendLine(toolOutputPrefix(false) + m.findingSummary(newFindings))
 		}
 
 		m.activeToolLine = -1

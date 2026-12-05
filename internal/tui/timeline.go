@@ -2,6 +2,7 @@ package tui
 
 import (
 	"fmt"
+	"github.com/0xP4X/drogonclaw-go/internal/agent"
 	"strings"
 	"time"
 
@@ -118,7 +119,7 @@ func (m Model) renderTimelineToolStart(timeStr string, entry logging.SessionEntr
 
 	sb.WriteString(TimelineTimeStyle.Render(fmt.Sprintf("[%s]", timeStr)))
 	sb.WriteString(" ")
-	sb.WriteString(TimelineToolStyle.Render(fmt.Sprintf("▶ %s", entry.Tool)))
+	sb.WriteString(TimelineToolStyle.Render(fmt.Sprintf("▶ %s", agent.ToolLabel(entry.Tool))))
 	sb.WriteString("\n")
 
 	if entry.Args != "" {
@@ -144,7 +145,7 @@ func (m Model) renderTimelineToolComplete(timeStr string, entry logging.SessionE
 		statusStyle = TimelineErrorStyle
 	}
 
-	sb.WriteString(statusStyle.Render(fmt.Sprintf("%s %s", status, entry.Tool)))
+	sb.WriteString(statusStyle.Render(fmt.Sprintf("%s %s", status, agent.ToolLabel(entry.Tool))))
 
 	if entry.Duration != "" {
 		sb.WriteString(TimelineTimeStyle.Render(fmt.Sprintf(" (%s)", entry.Duration)))

@@ -2,6 +2,7 @@ package tui
 
 import (
 	"fmt"
+	"github.com/0xP4X/drogonclaw-go/internal/agent"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -111,7 +112,7 @@ func (m *Model) renderRunningLine() string {
 		tool = m.lastTool
 	}
 	if tool != "" {
-		parts = append(parts, lipgloss.NewStyle().Foreground(m.theme.Accent).Render(truncateVisible(tool, max(8, m.width/4))))
+		parts = append(parts, lipgloss.NewStyle().Foreground(m.theme.Accent).Render(truncateVisible(agent.ToolLabel(tool), max(8, m.width/4))))
 	}
 	return strings.Join(parts, muted.Render("  ·  "))
 }

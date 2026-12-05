@@ -111,9 +111,7 @@ func (m *Model) handleProvidersCommand(_ string) (*Model, tea.Cmd) {
 	}
 
 	sb.WriteString("\n")
-	sb.WriteString(HintDescStyle.Render("  Tip: configure keys via /setup or edit ~/.drogonclaw/config.json") + "\n")
-	sb.WriteString(HintDescStyle.Render("  Model for the active provider: /models — live picker, applies instantly") + "\n")
-	sb.WriteString(HintDescStyle.Render("  Switch provider: set AI_PROVIDER in config, then /setup or restart") + "\n")
+	sb.WriteString(HintDescStyle.Render("  Keys: /setup · Model: /models · Provider: AI_PROVIDER in config") + "\n")
 	if m.tracker != nil {
 		total := m.tracker.Total()
 		cost := m.tracker.TotalCost()
