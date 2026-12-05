@@ -1014,6 +1014,7 @@ func toolWrapperDefinitions() []openai.ChatCompletionToolParam {
 									"context":    map[string]interface{}{"type": "string", "description": "Instructions for the subagent task"},
 									"args":       map[string]interface{}{"type": "object", "description": "Arguments object for the tool"},
 									"depends_on": map[string]interface{}{"type": "array", "items": map[string]interface{}{"type": "string"}, "description": "Task IDs that must finish before this task runs"},
+									"priority":   map[string]interface{}{"type": "integer", "description": "Higher runs first when tasks compete for the concurrency slots (default 0)"},
 								},
 								"required": []string{"id", "name"},
 							},

@@ -993,7 +993,7 @@ func matchHints(input string) []cmdHint {
 		return nil
 	}
 	lowerInput := strings.ToLower(input)
-	if strings.HasPrefix(lowerInput, "/set ") || strings.HasPrefix(lowerInput, "/config set ") {
+	if strings.HasPrefix(lowerInput, "/config set ") {
 		return matchConfigHints(input)
 	}
 	var out []cmdHint
@@ -1019,7 +1019,7 @@ var configKeys = []cmdHint{
 	{cmd: "EVASION", desc: "Evasion level (high/medium/low, alias: OPSEC)"},
 	{cmd: "SANDBOX", desc: "Docker sandbox (on/off, alias: ISOLATION)"},
 	{cmd: "ISOLATION", desc: "Docker sandbox (on/off, alias: SANDBOX)"},
-	{cmd: "THEME", desc: "Color theme (dark/light/dracula/nord/gruvbox)"},
+	{cmd: "THEME", desc: "Color theme (ember/github/light/dracula/nord/gruvbox)"},
 	{cmd: "AI_PROVIDER", desc: "AI provider (openrouter/nvidia/openai/gemini/ollama)"},
 	{cmd: "AI_MODEL", desc: "Model name for current provider"},
 }
@@ -1031,9 +1031,6 @@ func matchConfigHints(input string) []cmdHint {
 	if strings.HasPrefix(lower, "/config set ") {
 		prefix = input[:len("/config set ")]
 		after = strings.TrimSpace(input[len("/config set "):])
-	} else if strings.HasPrefix(lower, "/set ") {
-		prefix = input[:len("/set ")]
-		after = strings.TrimSpace(input[len("/set "):])
 	}
 	q := strings.ToLower(after)
 	var out []cmdHint
