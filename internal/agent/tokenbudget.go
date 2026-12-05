@@ -20,6 +20,13 @@ const keepFullToolResults = 4
 // staleToolResultChars is the preview kept for an elided tool result.
 const staleToolResultChars = 320
 
+// toolResultMessage builds the tool-role message that answers one tool call.
+// openai.ToolMessage takes (content, toolCallID); passing them the other way
+// makes every tool loop fail on the provider's tool_call_id check.
+func toolResultMessage(toolCallID, content string) openai.ChatCompletionMessageParamUnion {
+	return openai.ToolMessage(content, toolCallID)
+}
+
 // elideStaleToolResults returns the payload to send to the model. Tool results
 // older than the last keepFullToolResults are cut to a short preview with a
 // note on how to recover them. The input slice and its messages are not

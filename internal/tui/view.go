@@ -512,62 +512,57 @@ func (m *Model) renderSidebar(width, height int) string {
 }
 
 func (m Model) renderStatusReport() string {
-	heading := SectionHeaderStyle.Render
-	label := SidebarLabelStyle.Render
-	value := SidebarValueStyle.Render
-	rule := SectionRuleStyle.Render("  " + strings.Repeat("─", max(20, m.viewport.Width-4)))
-
-	onOff := func(on bool, yes string) string {
+	const labelW = 12
+	label := func(s string) string {
+		return lipgloss.NewStyle().Width(labelW).Foreground(m.theme.TextMuted).Render(s)
+	}
+	row := func(k, v string) string { return "  " + label(k) + v + "\n" }
+	onOff := func(on bool) string {
 		if on {
-			return StatusOnStyle.Render("● " + yes)
+			return StatusOnStyle.Render("on")
 		}
-		return StatusOffStyle.Render("○ OFF")
+		return StatusOffStyle.Render("off")
 	}
-	row := func(key, val string) string {
-		return fmt.Sprintf("  %-16s %s", label(key), val)
-	}
+	value := SidebarValueStyle.Render
 
-	phase, _ := renderPhaseBadge(m.phase)
 	mode := m.activeMode
 	if mode == "" {
 		mode = "default"
 	}
-	elapsed := "idle"
-	if !m.execStartTime.IsZero() && m.executing {
-		elapsed = time.Since(m.execStartTime).Round(time.Second).String()
-	}
-	tool := m.activeToolName
-	if tool == "" {
-		tool = m.lastTool
-	}
-	if tool == "" {
-		tool = "none"
+	running := "nothing running"
+	if m.executing {
+		running = "running"
+		if !m.execStartTime.IsZero() {
+			running += " · " + time.Since(m.execStartTime).Round(time.Second).String()
+		}
+		tool := m.activeToolName
+		if tool == "" {
+			tool = m.lastTool
+		}
+		if tool != "" {
+			running += " · " + agent.ToolLabel(tool)
+		}
 	}
 	telegramReady := m.cfg.GetString("TELEGRAM_TOKEN") != "" && m.cfg.GetString("TELEGRAM_CHAT_ID") != ""
+	telegram := StatusOffStyle.Render("not configured")
+	if telegramReady {
+		telegram = StatusOnStyle.Render("ready")
+	}
 
 	var sb strings.Builder
-	sb.WriteString("\n  " + HeaderBrandStyle.Render("Workspace status") + "\n")
-	sb.WriteString(rule + "\n\n")
-	sb.WriteString("  " + heading("SESSION CONTEXT") + "\n")
-	sb.WriteString(row("Section", value(m.sessionID)) + "\n")
-	sb.WriteString(row("Active Phase", phase) + "\n")
-	sb.WriteString(row("Workflow", value(mode)) + "\n")
-	sb.WriteString(row("Elapsed Time", value(elapsed)) + "\n")
-	sb.WriteString(row("Current Tool", value(tool)) + "\n\n")
-	sb.WriteString("  " + heading("OPERATIONAL CONTROLS") + "\n")
-	sb.WriteString(row("Rate Limit", onOff(m.opsecMgr.IsActive(), "ACTIVE")) + "\n")
-	sb.WriteString(row("Auto-run", onOff(m.autopilot, "ENABLED")) + "\n\n")
-	sb.WriteString("  " + heading("ENVIRONMENT") + "\n")
-	sb.WriteString(row("Execution Engine", value(m.sandbox.RuntimeLabel())) + "\n")
-	sb.WriteString(row("Telegram Gateway", onOff(telegramReady, "READY")) + "\n\n")
-	sb.WriteString("  " + heading("PENTEST STATS") + "\n")
-	sb.WriteString(row("Tools Run", StatusNodeStyle.Render(fmt.Sprintf("%d", m.toolCount))) + "\n")
-	sb.WriteString(row("Steps Taken", value(fmt.Sprintf("%d", m.stepCount))) + "\n")
-	if m.findingCount > 0 {
-		sb.WriteString(row("Findings", StatusAlertStyle.Render(fmt.Sprintf("%d new", m.findingCount))) + "\n")
-	}
-	sb.WriteString(rule + "\n")
-
+	sb.WriteString("\n  " + HeaderBrandStyle.Render("Status") + "\n\n")
+	sb.WriteString(row("Session", value(m.sessionID)))
+	sb.WriteString(row("Phase", renderSidebarPhase(m.phase)))
+	sb.WriteString(row("Mode", value(mode)))
+	sb.WriteString(row("Activity", value(running)))
+	sb.WriteString(row("Engine", value(m.sandbox.RuntimeLabel())))
+	sb.WriteString(row("Autopilot", onOff(m.autopilot)))
+	sb.WriteString(row("Rate limit", onOff(m.opsecMgr.IsActive())))
+	sb.WriteString(row("Telegram", telegram))
+	sb.WriteString("\n")
+	sb.WriteString(row("Tools run", value(fmt.Sprintf("%d", m.toolCount))))
+	sb.WriteString(row("Steps", value(fmt.Sprintf("%d", m.stepCount))))
+	sb.WriteString(row("Findings", value(fmt.Sprintf("%d", m.findingCount))))
 	return sb.String()
 }
 
@@ -822,7 +817,7 @@ func (m Model) renderAgentResponseString(content string) string {
 
 func renderSkills(manifest *skills.Manifest, query string) string {
 	if manifest == nil || manifest.Count() == 0 {
-		return WarningStyle.Render("  [!] No skills loaded.")
+		return WarningStyle.Render("  ! No skills loaded.")
 	}
 
 	query = strings.TrimSpace(query)
@@ -1068,10 +1063,10 @@ func truncate(s string, n int) string {
 }
 
 var helpCategoryTitles = map[string]string{
-	catOperations: "Operations  —  Active tasks",
-	catControls:   "Controls  —  Settings",
-	catSession:    "Session  —  Metrics & lifecycle",
-	catUI:         "Interface  —  Display",
+	catOperations: "Tasks",
+	catControls:   "Settings",
+	catSession:    "Session",
+	catUI:         "Interface",
 }
 
 var helpCategoryOrder = []string{catOperations, catControls, catSession, catUI}
@@ -1079,6 +1074,16 @@ var helpCategoryOrder = []string{catOperations, catControls, catSession, catUI}
 // renderHelp draws the full command reference. Every slash command listed here
 // is rendered straight from the shared slashCommands registry — the dispatch
 // table — so an undocumented or orphaned command is impossible by construction.
+const helpLabelColumn = 26
+
+func helpRow(label, desc string, indent int) string {
+	pad := strings.Repeat(" ", indent)
+	if lipgloss.Width(label) >= helpLabelColumn {
+		return pad + HintCmdStyle.Render(label) + "\n" + pad + strings.Repeat(" ", helpLabelColumn) + HintDescStyle.Render(desc) + "\n"
+	}
+	return pad + HintCmdStyle.Render(label) + strings.Repeat(" ", helpLabelColumn-lipgloss.Width(label)) + HintDescStyle.Render(desc) + "\n"
+}
+
 func renderHelp() string {
 	var sb strings.Builder
 	sb.WriteString("\n  " + SectionHeaderStyle.Render("Command reference") + "\n")
@@ -1100,8 +1105,7 @@ func renderHelp() string {
 			if c.args != "" {
 				label += " " + c.args
 			}
-			pad := strings.Repeat(" ", max(1, 22-len(label)))
-			sb.WriteString("    " + HintCmdStyle.Render(label) + pad + HintDescStyle.Render(c.desc) + "\n")
+			sb.WriteString(helpRow(label, c.desc, 4))
 		}
 		sb.WriteString("\n")
 	}
@@ -1125,8 +1129,7 @@ func renderHelp() string {
 		{"Enter", "Submit"},
 	}
 	for _, k := range keyboard {
-		pad := strings.Repeat(" ", max(1, 22-len(k.cmd)))
-		sb.WriteString("    " + HintCmdStyle.Render(k.cmd) + pad + HintDescStyle.Render(k.desc) + "\n")
+		sb.WriteString(helpRow(k.cmd, k.desc, 4))
 	}
 	sb.WriteString("\n")
 
@@ -1143,8 +1146,7 @@ func renderHelp() string {
 		{"q", "Quit"},
 	}
 	for _, k := range leader {
-		pad := strings.Repeat(" ", max(1, 22-len(k.cmd)))
-		sb.WriteString("    " + HintCmdStyle.Render(k.cmd) + pad + HintDescStyle.Render(k.desc) + "\n")
+		sb.WriteString(helpRow(k.cmd, k.desc, 4))
 	}
 	sb.WriteString("\n")
 	sb.WriteString("  " + HintDescStyle.Render("Tip: type /<command> and press Tab to accept, or Ctrl+P for the palette.") + "\n\n")
@@ -1203,7 +1205,7 @@ func (m Model) renderBenchmarks() string {
 		content, err = os.ReadFile("../../BENCHMARKS.md")
 	}
 	if err != nil {
-		return ErrorStyle.Render("  [✗] BENCHMARKS.md file not found in workspace root.")
+		return ErrorStyle.Render("  ✗ BENCHMARKS.md file not found in workspace root.")
 	}
 
 	rendered, err := m.mdRenderer.Render(string(content))

@@ -54,3 +54,16 @@ func TestElideStaleToolResultsNoopWhenFew(t *testing.T) {
 		t.Fatal("short history should pass through unchanged")
 	}
 }
+
+func TestToolResultMessageCarriesCallIDAndContent(t *testing.T) {
+	m := toolResultMessage("call_123", "PORT 22 open")
+	if m.OfTool == nil {
+		t.Fatal("expected a tool message")
+	}
+	if m.OfTool.ToolCallID != "call_123" {
+		t.Fatalf("tool_call_id = %q, want call_123", m.OfTool.ToolCallID)
+	}
+	if got := m.OfTool.Content.OfString.Value; got != "PORT 22 open" {
+		t.Fatalf("content = %q, want the tool output", got)
+	}
+}

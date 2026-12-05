@@ -74,16 +74,16 @@ var (
 // renderTimeline renders the execution timeline in the viewport
 func (m Model) renderTimeline() string {
 	if m.sessionLog == nil {
-		return WarningStyle.Render("  [!] No session log available. Timeline will appear here during execution.")
+		return WarningStyle.Render("  ! No session log available. Timeline will appear here during execution.")
 	}
 
 	entries := m.sessionLog.GetEntries()
 	if len(entries) == 0 {
-		return InfoStyle.Render("  [i] No entries yet. Timeline will appear here during execution.")
+		return InfoStyle.Render("  · No entries yet. Timeline will appear here during execution.")
 	}
 
 	var sb strings.Builder
-	sb.WriteString(SectionHeaderStyle.Render("  EXECUTION TIMELINE"))
+	sb.WriteString(SectionHeaderStyle.Render("  Timeline"))
 	sb.WriteString("\n")
 	sb.WriteString(SectionRuleStyle.Render(strings.Repeat("─", max(4, m.viewport.Width-4))))
 	sb.WriteString("\n\n")

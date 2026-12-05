@@ -159,6 +159,13 @@ func (m *Manager) GetBaseURL() string {
 		return base + "/v1"
 	case "gemini":
 		return "https://generativelanguage.googleapis.com/v1beta/openai/"
+	case "anthropic":
+		base := firstNonEmpty(m.GetString("ANTHROPIC_BASE_URL"), os.Getenv("ANTHROPIC_BASE_URL"), "https://api.anthropic.com/v1")
+		base = strings.TrimRight(base, "/")
+		if !strings.HasSuffix(base, "/v1") {
+			base += "/v1"
+		}
+		return base
 	default:
 		return "https://openrouter.ai/api/v1"
 	}
