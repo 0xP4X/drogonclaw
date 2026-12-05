@@ -497,137 +497,65 @@ type Finding struct {
 	Source      string
 }
 
-// Finding patterns — tightened to avoid false positives from incidental words
-// like "No Results" / "Exploits: No Results" or agent narrative "further
-// exploitation required". Only real scanner findings should count.
-var (
-	// Vulnerability patterns — require a concrete signal, not bare "exploit"
-	vulnPatterns = []*regexp.Regexp{
-		regexp.MustCompile(`(?i)(sql\s*injection|xss|cross.site|csrf|ssrf|xxe|lfi|rfi)`),
-		regexp.MustCompile(`(?i)(vulnerability|cve-\d{4}-\d+)`),
-		regexp.MustCompile(`(?i)(critical|high|medium|low)\s*(severity|risk|vulnerability)`),
-		// bare "exploit" only when it appears as a finding header or with evidence, not in prose
-		regexp.MustCompile(`(?i)\[(?:vuln|exploit|finding)\][^\n]*exploit`),
-		regexp.MustCompile(`(?i)exploitable\s+(?:vulnerability|endpoint|parameter|service)`),
-	}
+// credPatterns find credentials in output lines. A credential line is shown
+// redacted, and only a few per tool call are kept.
+var credPatterns = []*regexp.Regexp{
+	regexp.MustCompile(`(?i)(password|passwd|pwd)\s*[:=]\s*\S+`),
+	regexp.MustCompile(`(?i)(api[_-]?key|apikey)\s*[:=]\s*\S+`),
+	regexp.MustCompile(`(?i)(token|secret)\s*[:=]\s*\S+`),
+	regexp.MustCompile(`(?i)(admin|root)\s*[:=]\s*\S+`),
+	regexp.MustCompile(`(?i)(credential|login)\s*(found|discovered|extracted)`),
+}
 
-	// Credential patterns
-	credPatterns = []*regexp.Regexp{
-		regexp.MustCompile(`(?i)(password|passwd|pwd)\s*[:=]\s*\S+`),
-		regexp.MustCompile(`(?i)(api[_-]?key|apikey)\s*[:=]\s*\S+`),
-		regexp.MustCompile(`(?i)(token|secret)\s*[:=]\s*\S+`),
-		regexp.MustCompile(`(?i)(admin|root)\s*[:=]\s*\S+`),
-		regexp.MustCompile(`(?i)(credential|login)\s*(found|discovered|extracted)`),
-	}
+const maxCredentialFindings = 5
 
-	// Flag patterns
-	flagPatterns = []*regexp.Regexp{
-		regexp.MustCompile(`(?i)(flag|ctf|htb|picoctf)\{[^\}]+\}`),
-		regexp.MustCompile(`(?i)flag\s*[:=]\s*\S+`),
-	}
-
-	// Info patterns
-	infoPatterns = []*regexp.Regexp{
-		regexp.MustCompile(`(?i)(port|service|version)\s+\d+`),
-		regexp.MustCompile(`(?i)(open|closed|filtered)\s+port`),
-		regexp.MustCompile(`(?i)(host|target)\s+(up|down|reachable)`),
-	}
-)
-
-// detectFindings detects findings in tool output. At most one finding per
-// category is emitted so overlapping patterns (e.g. "SQL injection vulnerability")
-// do not produce duplicate counts. Description is the full matching line (not
-// just the keyword) so /findings can show real detail.
+// detectFindings lists the findings in one tool result. Vulnerabilities, flags,
+// open ports and recon come from the agent's evidence rules, so the transcript
+// and the agent agree. Each distinct item appears once, with the output line
+// that proves it.
 func detectFindings(output, tool string) []Finding {
 	var findings []Finding
-
-	extractLine := func(output, match string) string {
-		for _, line := range strings.Split(output, "\n") {
-			if strings.Contains(strings.ToLower(line), strings.ToLower(match)) {
-				trimmed := strings.TrimSpace(line)
-				if len(trimmed) > 180 {
-					trimmed = trimmed[:180] + "…"
-				}
-				if trimmed != "" {
-					return trimmed
-				}
-			}
-		}
-		return strings.TrimSpace(match)
+	for _, f := range agent.DetectFindings(tool, output) {
+		findings = append(findings, Finding{Type: findingTypeFor(f.Kind), Description: f.Evidence, Source: tool})
 	}
+	return append(findings, credentialFindings(output, tool)...)
+}
 
-	isNoResultsNoise := func(line string) bool {
-		low := strings.ToLower(line)
-		// e.g. "Exploits: No Results" or agent narrative, not a real finding
-		for _, phrase := range []string{
-			"no results", "0 results", "no exploits", "no vulnerabilities", "0 vulnerabilities",
-			"no vulnerability", "not vulnerable", "no findings", "0 findings", "no issues",
-			"no issues found", "no critical", "no high", "clean scan", "nothing found",
-		} {
-			if strings.Contains(low, phrase) {
-				return true
-			}
-		}
-		return false
+func findingTypeFor(kind string) string {
+	switch kind {
+	case "flag":
+		return "flag"
+	case "cve", "vuln", "exploit":
+		return "vulnerability"
+	default:
+		return "info"
 	}
+}
 
-	// Vulnerability
-	for _, pattern := range vulnPatterns {
-		if matches := pattern.FindStringSubmatch(output); matches != nil {
-			line := extractLine(output, matches[0])
-			if isNoResultsNoise(line) {
+func credentialFindings(output, tool string) []Finding {
+	var out []Finding
+	seen := map[string]bool{}
+	for _, line := range strings.Split(output, "\n") {
+		if len(out) >= maxCredentialFindings {
+			break
+		}
+		trimmed := strings.TrimSpace(line)
+		if trimmed == "" {
+			continue
+		}
+		for _, p := range credPatterns {
+			if !p.MatchString(trimmed) {
 				continue
 			}
-			findings = append(findings, Finding{
-				Type:        "vulnerability",
-				Description: line,
-				Source:      tool,
-			})
+			desc := redactCredential(trimmed)
+			if !seen[desc] {
+				seen[desc] = true
+				out = append(out, Finding{Type: "credential", Description: desc, Source: tool})
+			}
 			break
 		}
 	}
-
-	// Credential
-	for _, pattern := range credPatterns {
-		if matches := pattern.FindStringSubmatch(output); matches != nil {
-			line := extractLine(output, matches[0])
-			desc := redactCredential(line)
-			findings = append(findings, Finding{
-				Type:        "credential",
-				Description: desc,
-				Source:      tool,
-			})
-			break
-		}
-	}
-
-	// Flag
-	for _, pattern := range flagPatterns {
-		if matches := pattern.FindStringSubmatch(output); matches != nil {
-			line := extractLine(output, matches[0])
-			findings = append(findings, Finding{
-				Type:        "flag",
-				Description: line,
-				Source:      tool,
-			})
-			break
-		}
-	}
-
-	// Info
-	for _, pattern := range infoPatterns {
-		if matches := pattern.FindStringSubmatch(output); matches != nil {
-			line := extractLine(output, matches[0])
-			findings = append(findings, Finding{
-				Type:        "info",
-				Description: line,
-				Source:      tool,
-			})
-			break
-		}
-	}
-
-	return findings
+	return out
 }
 
 var credRedactRE = regexp.MustCompile(`(?i)(password|passwd|pwd|api[_-]?key|apikey|token|secret)\s*[:=]\s*(\S+)`)

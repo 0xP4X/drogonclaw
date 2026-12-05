@@ -181,7 +181,7 @@ func (m *Model) findingSummary(findings []string) string {
 	if idx := strings.Index(display, "] "); idx >= 0 {
 		evidence = strings.TrimSpace(display[idx+2:])
 	}
-	line := strings.Join(parts, "  ") + "  " + truncate(evidence, 72)
+	line := strings.Join(parts, "  ") + "  " + truncate(evidence, 110)
 	if source != "" {
 		line += HintDescStyle.Render("  ← " + source)
 	}

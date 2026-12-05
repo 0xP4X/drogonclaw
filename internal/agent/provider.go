@@ -249,7 +249,7 @@ func (p *Provider) completeOnce(ctx context.Context, model string, messages []op
 	for attempt := 0; attempt < 3; attempt++ {
 		params := openai.ChatCompletionNewParams{
 			Model:     model,
-			Messages:  messages,
+			Messages:  providerSafe(messages),
 			MaxTokens: openai.Int(maxOutputTokens()),
 		}
 		if len(tools) > 0 {
@@ -318,7 +318,7 @@ func (p *Provider) StreamFinal(ctx context.Context, messages []openai.ChatComple
 	for attempt := 0; attempt < 3; attempt++ {
 		stream := p.client.Chat.Completions.NewStreaming(ctx, openai.ChatCompletionNewParams{
 			Model:    p.model,
-			Messages: messages,
+			Messages: providerSafe(messages),
 		})
 
 		var sb strings.Builder
