@@ -127,6 +127,16 @@ func runChallenge(ctx context.Context, ch Challenge, cfg *config.Manager, manife
 	}
 	_ = sb.Initialize(ctx, !cfg.IsSandboxEnabled())
 
+	// A challenge server started on the host is not reachable at localhost from
+	// inside the sandbox. Point the agent at the Docker bridge gateway so the
+	// benchmark measures exploitation skill, not container networking trivia.
+	if !sb.IsNativeMode() {
+		if gateway := sb.HostGateway(ctx); gateway != "" {
+			ch.URL = rewriteLoopback(ch.URL, gateway)
+			ch.Goal = rewriteLoopback(ch.Goal, gateway)
+		}
+	}
+
 	provider := agent.NewProvider(cfg)
 	validator := agent.NewEvidenceValidator(provider)
 	loot, _ := memory.NewLootDB()
@@ -152,7 +162,7 @@ func runChallenge(ctx context.Context, ch Challenge, cfg *config.Manager, manife
 		_ = orch.Execute(cctx, goal, events)
 	}()
 
-	solved, flag, turns := scanEvents(events, ch)
+	solved, flag, turns := scanEvents(events, ch, cancel)
 	out.Solved = solved
 	out.Flag = flag
 	out.Turns = turns
@@ -162,6 +172,17 @@ func runChallenge(ctx context.Context, ch Challenge, cfg *config.Manager, manife
 		out.Err = "challenge timed out or budget exceeded"
 	}
 	return out
+}
+
+// rewriteLoopback replaces host-loopback names with an address reachable from
+// the sandbox. It is intentionally limited to names, not arbitrary IPs.
+func rewriteLoopback(s, host string) string {
+	if host == "" || s == "" {
+		return s
+	}
+	s = strings.ReplaceAll(s, "localhost", host)
+	s = strings.ReplaceAll(s, "127.0.0.1", host)
+	return s
 }
 
 // buildGoal produces the natural-language objective for the agent.
@@ -181,21 +202,28 @@ func buildGoal(ch Challenge) string {
 
 // scanEvents consumes orchestrator events and detects the flag only in real
 // tool output. Model text (EvToken/EvDone/EvStatus) and tool arguments are
-// model-authored and must never count as a solve.
-func scanEvents(events <-chan agent.Event, ch Challenge) (bool, string, int) {
+// model-authored and must never count as a solve. It cancels the run as soon as
+// a flag is found, then drains until the channel closes so the orchestrator
+// goroutine cannot leak.
+func scanEvents(events <-chan agent.Event, ch Challenge, cancel context.CancelFunc) (bool, string, int) {
 	turns := 0
+	solved := false
+	flag := ""
 	for ev := range events {
 		if ev.Type == agent.EvToolStart {
 			turns++
 		}
 		switch ev.Type {
 		case agent.EvToolDone, agent.EvSubagentDone:
-			if f := ch.findFlag(ev.Result); f != "" {
-				return true, f, turns
+			if !solved {
+				if f := ch.findFlag(ev.Result); f != "" {
+					solved, flag = true, f
+					cancel()
+				}
 			}
 		}
 	}
-	return false, "", turns
+	return solved, flag, turns
 }
 
 func elapsed(start time.Time) string {

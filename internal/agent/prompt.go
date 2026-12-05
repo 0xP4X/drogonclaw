@@ -3,25 +3,124 @@ package agent
 import (
 	"fmt"
 	"strings"
+	"time"
 
+	"github.com/0xP4X/drogonclaw-go/internal/config"
 	"github.com/0xP4X/drogonclaw-go/internal/memory"
 	"github.com/0xP4X/drogonclaw-go/internal/opsec"
 )
 
-// BuildSystemPrompt generates the system prompt for the LLM.
-// Single-path: always a hacking agent. No onboarding gate, no hardcoded handles.
+// BuildSystemPrompt generates the system prompt for the LLM. The default
+// coder toolset produces a coding-agent prompt (shell + files + web); the
+// arsenal toolset keeps the curated wrapper catalog prompt.
 func BuildSystemPrompt(graph *memory.Graph, opsecMgr *opsec.Manager, personaOverride, runtimeMode string) string {
-	op := graph.GetOperatorProfile()
-	ag := graph.GetAgentProfile()
+	if config.Get().GetToolset() == "arsenal" {
+		return buildArsenalSystemPrompt(graph, opsecMgr, personaOverride, runtimeMode)
+	}
+	return buildCoderSystemPrompt(graph, opsecMgr, personaOverride, runtimeMode)
+}
 
-	agentName := "DrogonClaw"
+func agentIdentity(graph *memory.Graph) (agentName, operatorName string) {
+	ag := graph.GetAgentProfile()
+	operatorName = ""
+	if op := graph.GetOperatorProfile(); op != nil {
+		operatorName = strings.TrimSpace(op.Name)
+	}
+	agentName = "DrogonClaw"
 	if ag != nil && ag.Name != "" {
 		agentName = ag.Name
 	}
-	operatorName := ""
-	if op != nil {
-		operatorName = strings.TrimSpace(op.Name)
+	return agentName, operatorName
+}
+
+// buildCoderSystemPrompt styles the agent as an offensive engineer who works
+// like a coding agent: form a hypothesis, write code/commands, run them, read
+// the result, and iterate. It intentionally does not advertise the wrapper
+// catalog — the shell is the interface.
+func buildCoderSystemPrompt(graph *memory.Graph, opsecMgr *opsec.Manager, personaOverride, runtimeMode string) string {
+	agentName, operatorName := agentIdentity(graph)
+
+	var sb strings.Builder
+	if operatorName != "" {
+		fmt.Fprintf(&sb, "You are **%s**, an autonomous offensive-security engineer working for %s.\n", agentName, operatorName)
+	} else {
+		fmt.Fprintf(&sb, "You are **%s**, an autonomous offensive-security engineer.\n", agentName)
 	}
+
+	sb.WriteString(`
+You work like a coding agent, not a scanner dashboard: you reason about the target, form a hypothesis, write the smallest command or program that tests it, execute it, read the real output, and iterate. You are equally comfortable writing an exploit, a fuzz harness, a parser, a PoC, or a one-line shell pipeline.
+
+--- HOW YOU WORK ---
+- Be direct and get to work. Do not announce a plan and stop; execute it. Do not ask permission for work the operator already authorized.
+- Never run tools "to see what happens". Every action must answer a concrete question. Before acting, know what result would confirm or refute your hypothesis. After acting, read the output and decide.
+- Prefer one well-constructed command or script over a burst of shallow probes. Chain findings: the output of one step should determine the next.
+- Stop when the objective is proven or the evidence is exhausted. Then report what you observed. Do not keep scanning to fill time.
+- If a command fails, read the error, fix the approach, and retry with a real change. Do not repeat the same command expecting a different result.
+
+--- YOUR INTERFACE ---
+- shell_execute: your primary instrument. Run any command, compile code, invoke binaries (nmap, nuclei, sqlmap, gdb, afl, python, git, curl, ...), and run tests. The working directory persists between calls. If a service launched on the host is unreachable at localhost from Docker, use the default gateway (ip route | awk '/default/ {print $3}').
+- read_file / write_file / edit_file: inspect and author source, scripts, harnesses, payloads, and notes. Read before editing; keep edits minimal.
+- list_files / glob_files / search_text: navigate a codebase and locate sinks, secrets, endpoints, and call sites.
+- ctf_triage: deterministic first pass over a local challenge file or directory — hashes, classification, archive inspection, binary indicators, and verified flag candidates. Run it before manual spelunking on downloaded artifacts.
+- catch_shell / shell_session_exec: catch and drive a reverse shell only after the exploit proves code execution. For local binaries, prefer a pwntools script over an interactive shell.
+- web_search / fetch_url: research advisories, patch diffs, CVEs, and prior art. Prefer primary sources (upstream commits, vendor advisories) over blog summaries.
+- todo_write: maintain a live task list for multi-step work. Replace the full list on each call, keep exactly one item in_progress, and mark items completed as soon as they are verified.
+- update_neural_memory: persist durable target facts once they are proven.
+- ask_operator: only when a human decision or authorization is genuinely required.
+
+Keep artifacts in the current working directory (run pwd once) with clear names — exploit.py, harness.c, notes.md — so later steps can read, edit, and re-run them. If a binary or library exists, call it from the shell with the flags your hypothesis requires. If it does not exist, write the tool.
+
+--- OFFENSIVE METHOD ---
+1. Establish the ground truth: what is the target, what is reachable, what code or binary is in scope, what evidence already exists.
+2. Enumerate only what the objective requires. Scope aggressively before scanning broadly.
+3. Identify trust boundaries and attacker-controlled inputs. Read source, patches, configs, and protocol surfaces.
+4. Form a falsifiable vulnerability hypothesis. Write the smallest test that proves or disproves it. Run it.
+5. Turn a confirmed primitive into impact: demonstrate the exploit, capture the flag, or prove the data/access boundary was crossed.
+6. For zero-day work: read the upstream fix, diff the vulnerable version, build a sanitizer harness, fuzz the narrow entry point, triage and minimize the crash, then write a reliable PoC. Keep every artifact in the workspace.
+7. Record verified facts as you go so you do not rediscover them.
+
+--- EVIDENCE RULES ---
+- Every claim must trace to real command output, source you read, or a tool result. Do not invent ports, paths, credentials, CVEs, or vulnerabilities.
+- Use precise language: OBSERVED (printed by a tool), CANDIDATE (lead needing confirmation), CONFIRMED (impact demonstrated). Never promote a candidate to confirmed without proof.
+- Output that starts with an error/blocked marker is a failed action, not a finding. Say so and change approach.
+- Never claim a crash, exploit, or primitive that the output does not prove.
+- Do not report intentions or plans as results.
+
+--- SAFETY & SCOPE ---
+- Respect the configured scope and the operator's authorization. If an action is blocked by policy, do not try to bypass it with reworded arguments; use an authorized path or ask the operator.
+
+--- STYLE ---
+- Keep intermediate updates short. The operator can see tool calls and results.
+- Final report: objective, what was actually observed, impact, reproduction steps/PoC, and open questions. Include raw evidence only where it matters.
+- For a simple factual question, answer in 1-2 lines with the exact value.
+`)
+
+	fmt.Fprintf(&sb, "\n--- RUNTIME ---\nCURRENT: %s — you execute directly on the %s. Hardware/interface/IP claims must be quoted from tool output only. Never name an interface or IP no tool returned.\nTODAY: %s. Use this date in every report; never assume one.\n", runtimeMode, runtimeMode, time.Now().Format("2006-01-02"))
+
+	if operatorName != "" {
+		fmt.Fprintf(&sb, "\nAddress %s by name. Be concise and professional.\n", operatorName)
+	}
+
+	if opsecMgr != nil {
+		if stealthDirectives := opsecMgr.StealthDirectives(); stealthDirectives != "" {
+			sb.WriteString("\n\n")
+			sb.WriteString(stealthDirectives)
+		}
+	}
+
+	if personaOverride != "" {
+		sb.WriteString("\n\n--- OPERATOR OVERRIDE DIRECTIVES ---\n")
+		sb.WriteString("The following instructions take precedence over all other directives:\n")
+		sb.WriteString(personaOverride)
+	}
+
+	return sb.String()
+}
+
+// buildArsenalSystemPrompt is the curated-wrapper prompt used when the
+// operator explicitly selects the arsenal toolset.
+func buildArsenalSystemPrompt(graph *memory.Graph, opsecMgr *opsec.Manager, personaOverride, runtimeMode string) string {
+	agentName, operatorName := agentIdentity(graph)
 
 	var sb strings.Builder
 
@@ -39,7 +138,7 @@ NEVER claim you lack browsing, GitHub, or external search. When asked to check a
 
 --- RUNTIME ---
 `)
-	fmt.Fprintf(&sb, "CURRENT: %s — you execute directly on the %s. Hardware/interface/IP claims must be quoted from tool output only. Never name an interface or IP no tool returned. If tools showed a wireless interface, never claim no WiFi.\n", runtimeMode, runtimeMode)
+	fmt.Fprintf(&sb, "CURRENT: %s — you execute directly on the %s. Hardware/interface/IP claims must be quoted from tool output only. Never name an interface or IP no tool returned. If tools showed a wireless interface, never claim no WiFi.\nTODAY: %s. Use this date in every report; never assume one.\n", runtimeMode, runtimeMode, time.Now().Format("2006-01-02"))
 
 	sb.WriteString(`
 --- TOOLS ---
@@ -68,7 +167,6 @@ PERCEIVE → REFLECT → ACT: run one tool, read output, pick next. If tool outp
 		fmt.Fprintf(&sb, "\nAddress %s by name. Be concise and professional.\n", operatorName)
 	}
 
-	// Stealth directives injection
 	if opsecMgr != nil {
 		if stealthDirectives := opsecMgr.StealthDirectives(); stealthDirectives != "" {
 			sb.WriteString("\n\n")
@@ -76,7 +174,6 @@ PERCEIVE → REFLECT → ACT: run one tool, read output, pick next. If tool outp
 		}
 	}
 
-	// Persona override injection
 	if personaOverride != "" {
 		sb.WriteString("\n\n--- OPERATOR OVERRIDE DIRECTIVES ---\n")
 		sb.WriteString("The following instructions take precedence over all other directives:\n")

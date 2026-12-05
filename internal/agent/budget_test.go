@@ -102,3 +102,50 @@ func chatReply(msg map[string]any) string {
 	})
 	return string(b)
 }
+
+func TestLengthLimitedReplyIsContinued(t *testing.T) {
+	var mu sync.Mutex
+	var sawMaxTokens bool
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, _ := io.ReadAll(r.Body)
+		w.Header().Set("Content-Type", "application/json")
+		mu.Lock()
+		defer mu.Unlock()
+		if strings.Contains(string(body), `"max_tokens"`) {
+			sawMaxTokens = true
+		}
+		if strings.Contains(string(body), "Continue exactly where you stopped") {
+			fmt.Fprint(w, chatReplyFinish(map[string]any{"role": "assistant", "content": "PART2"}, "stop"))
+			return
+		}
+		fmt.Fprint(w, chatReplyFinish(map[string]any{"role": "assistant", "content": "PART1"}, "length"))
+	}))
+	defer srv.Close()
+
+	client := openai.NewClient(option.WithBaseURL(srv.URL+"/v1/"), option.WithAPIKey("test"), option.WithMaxRetries(0))
+	p := &Provider{client: &client, model: "test-model"}
+	resp, err := p.Complete(context.Background(), []openai.ChatCompletionMessageParamUnion{openai.UserMessage("write the report")}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if resp.Message.Content != "PART1PART2" {
+		t.Fatalf("continued reply = %q, want PART1PART2", resp.Message.Content)
+	}
+	if resp.FinishReason != "stop" {
+		t.Fatalf("finish reason = %q, want stop after continuation", resp.FinishReason)
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if !sawMaxTokens {
+		t.Fatal("requests must carry an explicit max_tokens budget")
+	}
+}
+
+func chatReplyFinish(msg map[string]any, finish string) string {
+	b, _ := json.Marshal(map[string]any{
+		"id": "chatcmpl-test", "object": "chat.completion", "created": 1, "model": "test-model",
+		"choices": []map[string]any{{"index": 0, "message": msg, "finish_reason": finish}},
+		"usage":   map[string]any{"prompt_tokens": 1, "completion_tokens": 1, "total_tokens": 2},
+	})
+	return string(b)
+}
