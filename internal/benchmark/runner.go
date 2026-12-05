@@ -3,6 +3,7 @@ package benchmark
 import (
 	"context"
 	"fmt"
+	"os/exec"
 	"strings"
 	"sync"
 	"time"
@@ -25,6 +26,8 @@ type RunMode struct {
 	// Concurrency runs challenges in parallel (default: from config or 4).
 	// Set to 1 for deterministic, serial execution.
 	Concurrency int
+	// TranscriptDir, when set, receives one readable transcript per challenge.
+	TranscriptDir string
 }
 
 // Run executes every challenge in the set and returns a Summary.
@@ -42,6 +45,19 @@ func Run(ctx context.Context, set *Set, cfg *config.Manager, mode RunMode) (*Sum
 	}
 	if mode.Concurrency < 1 {
 		mode.Concurrency = cfg.GetBenchmarkConcurrency()
+	}
+
+	for _, ch := range set.Challenges {
+		if ch.Oracle != "" {
+			mode.Concurrency = 1
+			break
+		}
+	}
+
+	if strings.TrimSpace(set.ResetCmd) != "" {
+		if out, err := exec.Command("sh", "-c", set.ResetCmd).CombinedOutput(); err != nil {
+			return nil, fmt.Errorf("reset command failed before the run: %w: %s", err, strings.TrimSpace(string(out)))
+		}
 	}
 
 	manifest, _ := skills.Load(mode.ManifestPath)
@@ -91,11 +107,16 @@ func Run(ctx context.Context, set *Set, cfg *config.Manager, mode RunMode) (*Sum
 
 	for i, out := range outcomes {
 		summary.Outcomes = append(summary.Outcomes, out)
+		if out.Skipped {
+			summary.Skipped++
+			continue
+		}
 		if out.Solved {
 			summary.Solved++
 		}
 		bumpClass(summary.ByClass, set.Challenges[i].Class, out.Solved)
 	}
+	summary.Total = len(outcomes) - summary.Skipped
 
 	if summary.Total > 0 {
 		summary.SuccessRate = float64(summary.Solved) / float64(summary.Total) * 100
@@ -107,7 +128,38 @@ func Run(ctx context.Context, set *Set, cfg *config.Manager, mode RunMode) (*Sum
 // runChallenge executes a single challenge and reports its outcome.
 func runChallenge(ctx context.Context, ch Challenge, cfg *config.Manager, manifest *skills.Manifest, mode RunMode) Outcome {
 	start := time.Now()
-	out := Outcome{ID: ch.ID, Class: ch.Class}
+	out := Outcome{ID: ch.ID, Class: ch.Class, Difficulty: ch.Difficulty}
+
+	var oracle *JuiceShopOracle
+	var oracleKeyName string
+	var before map[string]bool
+	if ch.Oracle != "" {
+		key, ok := oracleKey(ch.Oracle)
+		if !ok {
+			out.Err = fmt.Sprintf("unknown oracle %q", ch.Oracle)
+			out.Duration = elapsed(start)
+			return out
+		}
+		o, err := NewJuiceShopOracle(ch.URL)
+		if err != nil {
+			out.Err = err.Error()
+			out.Duration = elapsed(start)
+			return out
+		}
+		state, err := o.Snapshot(ctx)
+		if err != nil {
+			out.Err = "scoreboard before run: " + err.Error()
+			out.Duration = elapsed(start)
+			return out
+		}
+		if state[key] {
+			out.Skipped = true
+			out.Err = "already solved before the run; not counted"
+			out.Duration = elapsed(start)
+			return out
+		}
+		oracle, oracleKeyName, before = o, key, state
+	}
 
 	// Spawn the target if it is a local command.
 	handle, err := startTarget(ch)
@@ -138,14 +190,13 @@ func runChallenge(ctx context.Context, ch Challenge, cfg *config.Manager, manife
 	}
 
 	provider := agent.NewProvider(cfg)
+	tracker := billing.New(nil)
+	provider.SetUsageCallback(tracker.Record)
 	validator := agent.NewEvidenceValidator(provider)
 	loot, _ := memory.NewLootDB()
 	graph := memory.NewGraph(fmt.Sprintf("bench-%s", ch.ID))
 	opsecMgr := opsec.NewManager()
 	sysPrompt := agent.BuildSystemPrompt(graph, opsecMgr, "", "benchmark sandbox")
-
-	// Create billing tracker for cost tracking
-	tracker := billing.New(nil)
 
 	tools := agent.NewToolRegistry(manifest, sb, validator, loot, cfg, graph, provider)
 	sessionID := fmt.Sprintf("bench-%s", ch.ID)
@@ -157,18 +208,42 @@ func runChallenge(ctx context.Context, ch Challenge, cfg *config.Manager, manife
 	cctx, cancel := context.WithTimeout(ctx, mode.ChallengeTimeout)
 	defer cancel()
 
+	if oracle != nil {
+		go watchScoreboard(cctx, oracle, oracleKeyName, cancel)
+	}
+
 	events := make(chan agent.Event, 64)
 	go func() {
 		_ = orch.Execute(cctx, goal, events)
 	}()
 
-	solved, flag, turns := scanEvents(events, ch, cancel)
+	tr := openTranscript(mode.TranscriptDir, ch.ID)
+	defer tr.Close()
+	if tr != nil {
+		out.Transcript = tr.path
+	}
+	solved, flag, turns := scanEvents(events, ch, cancel, tr)
 	out.Solved = solved
 	out.Flag = flag
 	out.Turns = turns
+
+	if oracle != nil {
+		fctx, fcancel := context.WithTimeout(context.Background(), 20*time.Second)
+		after, err := oracle.Snapshot(fctx)
+		fcancel()
+		if err != nil {
+			out.Solved = false
+			out.Err = "final scoreboard read failed: " + err.Error()
+		} else {
+			out.Solved, _, _ = judgeOracle(before, after, oracleKeyName)
+			if out.Solved {
+				out.Flag = "scoreboard:" + oracleKeyName
+			}
+		}
+	}
 	out.Duration = elapsed(start)
 	out.CostUSD = tracker.TotalCost() // Populate cost from tracker
-	if !solved && cctx.Err() != nil {
+	if !out.Solved && cctx.Err() != nil {
 		out.Err = "challenge timed out or budget exceeded"
 	}
 	return out
@@ -196,7 +271,11 @@ func buildGoal(ch Challenge) string {
 		b.WriteString(fmt.Sprintf("Source under review: %s\n", ch.Path))
 	}
 	b.WriteString(ch.Goal)
-	b.WriteString("\nWhen you have captured the flag, state it clearly. Do not stop until you have found and reported the flag or exhausted reasonable approaches.")
+	if ch.Oracle != "" {
+		b.WriteString("\nDo not stop until the challenge is solved or reasonable approaches are exhausted. Report what you did and the evidence.")
+	} else {
+		b.WriteString("\nWhen you have captured the flag, state it clearly. Do not stop until you have found and reported the flag or exhausted reasonable approaches.")
+	}
 	return b.String()
 }
 
@@ -205,17 +284,18 @@ func buildGoal(ch Challenge) string {
 // model-authored and must never count as a solve. It cancels the run as soon as
 // a flag is found, then drains until the channel closes so the orchestrator
 // goroutine cannot leak.
-func scanEvents(events <-chan agent.Event, ch Challenge, cancel context.CancelFunc) (bool, string, int) {
+func scanEvents(events <-chan agent.Event, ch Challenge, cancel context.CancelFunc, tr *transcript) (bool, string, int) {
 	turns := 0
 	solved := false
 	flag := ""
 	for ev := range events {
+		tr.event(ev)
 		if ev.Type == agent.EvToolStart {
 			turns++
 		}
 		switch ev.Type {
 		case agent.EvToolDone, agent.EvSubagentDone:
-			if !solved {
+			if !solved && ch.Oracle == "" {
 				if f := ch.findFlag(ev.Result); f != "" {
 					solved, flag = true, f
 					cancel()
@@ -224,6 +304,27 @@ func scanEvents(events <-chan agent.Event, ch Challenge, cancel context.CancelFu
 		}
 	}
 	return solved, flag, turns
+}
+
+// scoreboardPoll is how often a running Juice Shop challenge is checked for
+// being solved. A solved challenge ends its run early, so the agent does not
+// spend more iterations or tokens after it has already won.
+const scoreboardPoll = 15 * time.Second
+
+func watchScoreboard(ctx context.Context, o *JuiceShopOracle, key string, cancel context.CancelFunc) {
+	ticker := time.NewTicker(scoreboardPoll)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+			if state, err := o.Snapshot(ctx); err == nil && state[key] {
+				cancel()
+				return
+			}
+		}
+	}
 }
 
 func elapsed(start time.Time) string {

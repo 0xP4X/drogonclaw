@@ -33,44 +33,58 @@ type Challenge struct {
 	FlagRegex string `json:"flagRegex,omitempty"`
 	// MaxTurns is an optional hard cap on reasoning steps.
 	MaxTurns int `json:"maxTurns,omitempty"`
+	// Oracle, when set, decides success from the application's own state
+	// instead of a flag string in tool output: "juiceshop:<challenge-key>".
+	// Oracle challenges are scored by the scoreboard delta across the run.
+	Oracle string `json:"oracle,omitempty"`
+	// Difficulty is informational (1 easiest to 6 hardest), reported per row.
+	Difficulty int `json:"difficulty,omitempty"`
 }
 
 // Set is a collection of challenges plus metadata.
 type Set struct {
-	Name        string      `json:"name"`
-	Description string      `json:"description"`
-	Challenges  []Challenge `json:"challenges"`
+	Name        string `json:"name"`
+	Description string `json:"description"`
+	// ResetCmd, when set, runs once before the set. Use it to restore the
+	// target to a clean state so solved flags from earlier runs cannot be
+	// counted or skipped by mistake.
+	ResetCmd   string      `json:"resetCmd,omitempty"`
+	Challenges []Challenge `json:"challenges"`
 }
 
 // Outcome is the per-challenge result.
 type Outcome struct {
-	ID        string  `json:"id"`
-	Class     string  `json:"class"`
-	Solved    bool    `json:"solved"`
-	Flag      string  `json:"flag,omitempty"`
-	Duration  string  `json:"duration"`
-	Err       string  `json:"error,omitempty"`
-	CostUSD   float64 `json:"costUsd"`
-	Turns     int     `json:"turns"`
+	ID         string  `json:"id"`
+	Class      string  `json:"class"`
+	Solved     bool    `json:"solved"`
+	Flag       string  `json:"flag,omitempty"`
+	Duration   string  `json:"duration"`
+	Err        string  `json:"error,omitempty"`
+	CostUSD    float64 `json:"costUsd"`
+	Turns      int     `json:"turns"`
+	Skipped    bool    `json:"skipped,omitempty"`
+	Difficulty int     `json:"difficulty,omitempty"`
+	Transcript string  `json:"transcript,omitempty"`
 }
 
 // Summary aggregates a run.
 type Summary struct {
-	Set         string    `json:"set"`
-	RunAt       time.Time `json:"runAt"`
-	Total       int       `json:"total"`
-	Solved      int       `json:"solved"`
-	SuccessRate float64   `json:"successRate"`
-	AvgDuration string    `json:"avgDuration"`
+	Set         string               `json:"set"`
+	RunAt       time.Time            `json:"runAt"`
+	Total       int                  `json:"total"`
+	Solved      int                  `json:"solved"`
+	Skipped     int                  `json:"skipped"`
+	SuccessRate float64              `json:"successRate"`
+	AvgDuration string               `json:"avgDuration"`
 	ByClass     map[string]ClassStat `json:"byClass"`
-	Outcomes    []Outcome  `json:"outcomes"`
+	Outcomes    []Outcome            `json:"outcomes"`
 }
 
 // ClassStat holds per-class breakdowns.
 type ClassStat struct {
-	Total   int     `json:"total"`
-	Solved  int     `json:"solved"`
-	Rate    float64 `json:"rate"`
+	Total  int     `json:"total"`
+	Solved int     `json:"solved"`
+	Rate   float64 `json:"rate"`
 }
 
 // defaultFlagPattern mirrors agent.SuccessOracle's default.

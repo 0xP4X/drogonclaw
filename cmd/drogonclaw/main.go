@@ -274,7 +274,7 @@ func runBenchmark(cfg *config.Manager, args []string) {
 	}
 	fmt.Printf("  · %d challenges loaded. Running (timeout %s each, concurrency %d)...\n", len(set.Challenges), timeout, concurrency)
 
-	summary, err := benchmark.Run(context.Background(), set, cfg, benchmark.RunMode{ChallengeTimeout: timeout, Concurrency: concurrency})
+	summary, err := benchmark.Run(context.Background(), set, cfg, benchmark.RunMode{ChallengeTimeout: timeout, Concurrency: concurrency, TranscriptDir: outDir})
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "  ✗ benchmark run failed: %v\n", err)
 		os.Exit(1)
