@@ -137,6 +137,8 @@ func (m *Manager) GetAPIKey() string {
 		return firstNonEmpty(m.GetString("NVIDIA_API_KEY"), os.Getenv("NVIDIA_API_KEY"))
 	case "gemini":
 		return firstNonEmpty(m.GetString("GOOGLE_API_KEY"), os.Getenv("GOOGLE_API_KEY"))
+	case "anthropic":
+		return firstNonEmpty(m.GetString("ANTHROPIC_API_KEY"), os.Getenv("ANTHROPIC_API_KEY"))
 	case "ollama":
 		return "ollama"
 	default: // openrouter
@@ -159,6 +161,13 @@ func (m *Manager) GetBaseURL() string {
 		return base + "/v1"
 	case "gemini":
 		return "https://generativelanguage.googleapis.com/v1beta/openai/"
+	case "anthropic":
+		base := firstNonEmpty(m.GetString("ANTHROPIC_BASE_URL"), os.Getenv("ANTHROPIC_BASE_URL"), "https://api.anthropic.com/v1")
+		base = strings.TrimRight(base, "/")
+		if !strings.HasSuffix(base, "/v1") {
+			base += "/v1"
+		}
+		return base
 	default:
 		return "https://openrouter.ai/api/v1"
 	}
@@ -192,6 +201,21 @@ func (m *Manager) GetAgentName() string {
 		return "DrogonClaw"
 	}
 	return n
+}
+
+// Toolset selects the interface exposed to the model. "coder" is the default:
+// a small coding-agent surface (shell, files, web, todos) that lets the model
+// write and run its own exploits. "arsenal" exposes the full wrapper catalog
+// for operators who want curated scanners.
+func (m *Manager) GetToolset() string {
+	v := strings.ToLower(strings.TrimSpace(m.GetString("TOOLSET")))
+	if v == "" {
+		v = strings.ToLower(strings.TrimSpace(os.Getenv("DROGONCLAW_TOOLSET")))
+	}
+	if v == "arsenal" || v == "full" || v == "classic" {
+		return "arsenal"
+	}
+	return "coder"
 }
 
 func (m *Manager) IsSandboxEnabled() bool {
@@ -238,11 +262,11 @@ func (m *Manager) IsVerified() bool {
 func (m *Manager) GetMaxIterations() int {
 	v := m.GetString("MAX_ITERATIONS")
 	if v == "" {
-		return 20
+		return 50
 	}
 	n, err := strconv.Atoi(v)
 	if err != nil || n < 1 {
-		return 20
+		return 50
 	}
 	return n
 }

@@ -23,6 +23,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/0xP4X/drogonclaw-go/internal/agent/multiorch"
 	"github.com/openai/openai-go"
 )
 
@@ -285,6 +286,74 @@ func (sm *SubagentManager) ExecuteParallel(ctx context.Context, tasks []Subagent
 	}
 
 	return results
+}
+
+// ExecuteParallelMultiorch implements multiorch.SubagentRunner interface.
+// This allows SubagentManager to be used by the MultiOrchestrator.
+func (sm *SubagentManager) ExecuteParallelMultiorch(ctx context.Context, tasks []multiorch.SubagentTask, emit multiorch.EmitFunc) []multiorch.SubagentResult {
+	// Convert multiorch tasks to agent tasks
+	agentTasks := make([]SubagentTask, len(tasks))
+	for i, t := range tasks {
+		agentTasks[i] = SubagentTask{
+			ID:        t.ID,
+			Name:      t.Name,
+			Tool:      t.Tool,
+			Args:      t.Args,
+			DependsOn: t.DependsOn,
+		}
+	}
+
+	// Convert emit function
+	var agentEmit EmitFunc
+	if emit != nil {
+		agentEmit = func(ev Event) {
+			// Convert agent.Event to multiorch.Event
+			var evType string
+			if ev.Type != "" {
+				evType = string(ev.Type)
+			}
+			emit(multiorch.Event{
+				Type:      evType,
+				Agent:     ev.Tool,
+				Phase:     ev.TaskName,
+				Content:   ev.Content,
+				Data:      ev.Data,
+				Timestamp: ev.Timestamp,
+			})
+		}
+	}
+
+	// Execute using the existing implementation
+	agentResults := sm.ExecuteParallel(ctx, agentTasks, agentEmit)
+
+	// Convert results back
+	results := make([]multiorch.SubagentResult, len(agentResults))
+	for i, r := range agentResults {
+		results[i] = multiorch.SubagentResult{
+			TaskID:   r.TaskID,
+			Tool:     r.Tool,
+			Output:   r.Output,
+			Duration: r.Duration,
+			Error:    r.Error,
+		}
+	}
+
+	return results
+}
+
+// MultiorchRunner is a wrapper that implements multiorch.SubagentRunner interface
+type MultiorchRunner struct {
+	*SubagentManager
+}
+
+// ExecuteParallel implements multiorch.SubagentRunner interface
+func (m *MultiorchRunner) ExecuteParallel(ctx context.Context, tasks []multiorch.SubagentTask, emit multiorch.EmitFunc) []multiorch.SubagentResult {
+	return m.SubagentManager.ExecuteParallelMultiorch(ctx, tasks, emit)
+}
+
+// NewMultiorchRunner creates a new wrapper for multiorch.SubagentRunner
+func NewMultiorchRunner(sm *SubagentManager) *MultiorchRunner {
+	return &MultiorchRunner{SubagentManager: sm}
 }
 
 // FormatResultsForLLM formats parallel results into a summary for the main LLM context.

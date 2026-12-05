@@ -11,7 +11,7 @@ func TestToolLifecycleCompact(t *testing.T) {
 	m := &Model{theme: DefaultTheme, width: 100}
 
 	// Simulate tool start
-	m.handleAgentEvent(agent.Event{Type: agent.EvToolStart, Tool: "run_nmap", Args: "target=192.168.1.1 -sS"})
+	m.handleAgentEvent(agent.Event{Type: agent.EvToolStart, Tool: "nmap", Args: "target=192.168.1.1 -sS"})
 
 	// Verify single start row
 	t.Logf("Lines after start: %d, content: %v", len(m.lines), m.lines)
@@ -21,7 +21,7 @@ func TestToolLifecycleCompact(t *testing.T) {
 	if len(m.lines) != 1 {
 		t.Fatalf("Tool start must produce exactly 1 line, got %d: %v", len(m.lines), m.lines)
 	}
-	if !strings.Contains(m.lines[0], "⏺ run_nmap") {
+	if !strings.Contains(m.lines[0], "⏺ nmap") {
 		t.Fatalf("Tool start line must contain tool name: %v", m.lines)
 	}
 	if strings.Contains(m.lines[0], "-sS") {
@@ -29,13 +29,13 @@ func TestToolLifecycleCompact(t *testing.T) {
 	}
 
 	// Simulate tool completion with findings
-	m.handleAgentEvent(agent.Event{Type: agent.EvToolDone, Tool: "run_nmap", Result: "PORT 22/tcp open ssh\nPORT 80/tcp open http\n[+] Vulnerability found: SSH weak cipher"})
+	m.handleAgentEvent(agent.Event{Type: agent.EvToolDone, Tool: "nmap", Result: "PORT 22/tcp open ssh\nPORT 80/tcp open http\n[+] Vulnerability found: SSH weak cipher"})
 
 	// After completion, should have compact lifecycle: start + done + max 4 output lines
 	joined := strings.Join(m.lines, "\n")
 
 	// Should contain completion marker
-	if !strings.Contains(joined, "run_nmap") || !strings.Contains(joined, "⏺") {
+	if !strings.Contains(joined, "nmap") || !strings.Contains(joined, "⏺") {
 		t.Fatalf("Tool completion must show checkmark: %v", m.lines)
 	}
 
@@ -69,13 +69,13 @@ func TestToolLifecycleCompact(t *testing.T) {
 func TestToolLifecycleWithError(t *testing.T) {
 	m := &Model{theme: DefaultTheme, width: 100}
 
-	m.handleAgentEvent(agent.Event{Type: agent.EvToolStart, Tool: "run_nmap", Args: "target=192.168.1.1"})
-	m.handleAgentEvent(agent.Event{Type: agent.EvToolDone, Tool: "run_nmap", Result: "ERROR: command not found: nmap"})
+	m.handleAgentEvent(agent.Event{Type: agent.EvToolStart, Tool: "nmap", Args: "target=192.168.1.1"})
+	m.handleAgentEvent(agent.Event{Type: agent.EvToolDone, Tool: "nmap", Result: "ERROR: command not found: nmap"})
 
 	joined := strings.Join(m.lines, "\n")
 
 	// Error should show ✗ marker
-	if !strings.Contains(joined, "✗") {
+	if !strings.Contains(joined, "failed") {
 		t.Fatalf("Failed tool must show error marker: %v", m.lines)
 	}
 
@@ -96,13 +96,13 @@ func TestFindingEvidenceFirst(t *testing.T) {
 
 	// Finding should be evidence-first: type/severity + evidence + source
 	// Format: "[VULNERABILITY] CVE-2024-1234: SQL Injection in /search (source: run_nuclei)"
-	if !strings.Contains(joined, "VULNERABILITY") && !strings.Contains(joined, "VULN") {
+	if !strings.Contains(joined, "vulnerability") && !strings.Contains(joined, "VULN") {
 		t.Fatalf("Finding must show type/severity: %v", m.lines)
 	}
 	if !strings.Contains(joined, "CVE-2024-1234") {
 		t.Fatalf("Finding must show evidence: %v", m.lines)
 	}
-	if !strings.Contains(joined, "run_nuclei") {
+	if !strings.Contains(joined, "nuclei") {
 		t.Fatalf("Finding must show source tool: %v", m.lines)
 	}
 
@@ -130,7 +130,7 @@ func TestFindingCredentialRedaction(t *testing.T) {
 	}
 
 	// But finding entry must also be redacted
-	if !strings.Contains(joined, "CREDENTIAL") && !strings.Contains(joined, "CRED") {
+	if !strings.Contains(joined, "credential") && !strings.Contains(joined, "CRED") {
 		t.Fatalf("Finding must show credential type: %v", m.lines)
 	}
 }
@@ -145,8 +145,8 @@ func TestSanitizeToolOutputLinesCollapsesLongOutput(t *testing.T) {
 	}
 	longOutput := strings.Join(lines, "\n")
 
-	m.handleAgentEvent(agent.Event{Type: agent.EvToolStart, Tool: "run_nmap"})
-	m.handleAgentEvent(agent.Event{Type: agent.EvToolDone, Tool: "run_nmap", Result: longOutput})
+	m.handleAgentEvent(agent.Event{Type: agent.EvToolStart, Tool: "nmap"})
+	m.handleAgentEvent(agent.Event{Type: agent.EvToolDone, Tool: "nmap", Result: longOutput})
 
 	joined := strings.Join(m.lines, "\n")
 

@@ -2,6 +2,7 @@ package tui
 
 import (
 	"fmt"
+	"github.com/0xP4X/drogonclaw-go/internal/agent"
 	"strings"
 	"time"
 
@@ -74,16 +75,16 @@ var (
 // renderTimeline renders the execution timeline in the viewport
 func (m Model) renderTimeline() string {
 	if m.sessionLog == nil {
-		return WarningStyle.Render("  [!] No session log available. Timeline will appear here during execution.")
+		return WarningStyle.Render("  ! No session log available. Timeline will appear here during execution.")
 	}
 
 	entries := m.sessionLog.GetEntries()
 	if len(entries) == 0 {
-		return InfoStyle.Render("  [i] No entries yet. Timeline will appear here during execution.")
+		return InfoStyle.Render("  · No entries yet. Timeline will appear here during execution.")
 	}
 
 	var sb strings.Builder
-	sb.WriteString(SectionHeaderStyle.Render("  EXECUTION TIMELINE"))
+	sb.WriteString(SectionHeaderStyle.Render("  Timeline"))
 	sb.WriteString("\n")
 	sb.WriteString(SectionRuleStyle.Render(strings.Repeat("─", max(4, m.viewport.Width-4))))
 	sb.WriteString("\n\n")
@@ -118,7 +119,7 @@ func (m Model) renderTimelineToolStart(timeStr string, entry logging.SessionEntr
 
 	sb.WriteString(TimelineTimeStyle.Render(fmt.Sprintf("[%s]", timeStr)))
 	sb.WriteString(" ")
-	sb.WriteString(TimelineToolStyle.Render(fmt.Sprintf("▶ %s", entry.Tool)))
+	sb.WriteString(TimelineToolStyle.Render(fmt.Sprintf("▶ %s", agent.ToolLabel(entry.Tool))))
 	sb.WriteString("\n")
 
 	if entry.Args != "" {
@@ -144,7 +145,7 @@ func (m Model) renderTimelineToolComplete(timeStr string, entry logging.SessionE
 		statusStyle = TimelineErrorStyle
 	}
 
-	sb.WriteString(statusStyle.Render(fmt.Sprintf("%s %s", status, entry.Tool)))
+	sb.WriteString(statusStyle.Render(fmt.Sprintf("%s %s", status, agent.ToolLabel(entry.Tool))))
 
 	if entry.Duration != "" {
 		sb.WriteString(TimelineTimeStyle.Render(fmt.Sprintf(" (%s)", entry.Duration)))

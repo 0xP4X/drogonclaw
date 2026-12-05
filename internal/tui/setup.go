@@ -99,85 +99,73 @@ func setupOnString(s string) string {
 	return lipgloss.NewStyle().Foreground(ColorSuccess).Bold(true).Render(s)
 }
 
-// renderConfigSummary renders the "Current Configuration" pane: provider,
-// model, the active API key, Telegram gateway state, the secondary keys in a
-// two-column grid, and operator/agent identity. Secrets are only ever masked.
+// renderConfigSummary renders the current configuration as one aligned list.
+// Secrets are only ever masked, and optional keys show set or not set.
 func renderConfigSummary(r configReader) string {
+	const labelW = 12
 	label := func(s string) string {
-		return lipgloss.NewStyle().Width(12).Render(setupLabelStyle.Render(s))
+		return lipgloss.NewStyle().Width(labelW).Foreground(ColorMuted).Render(s)
 	}
-	rendered := setupValueStyle.Render
-
-	row := func(k, v string) string {
-		return "  " + label(k) + rendered(v)
-	}
+	value := func(s string) string { return setupValueStyle.Render(s) }
+	row := func(k, v string) string { return "  " + label(k) + v + "\n" }
 
 	var sb strings.Builder
-	sb.WriteString(row("Provider", providerLabel(r.GetProvider())))
-	sb.WriteString("\n")
-	sb.WriteString(row("Model", r.GetModel()))
-	sb.WriteString("\n")
-	toolset := strings.ToLower(strings.TrimSpace(r.GetString("TOOLSET")))
-	switch toolset {
+	sb.WriteString(row("Provider", value(providerLabel(r.GetProvider()))))
+	sb.WriteString(row("Model", value(r.GetModel())))
+
+	toolset := "coder"
+	switch strings.ToLower(strings.TrimSpace(r.GetString("TOOLSET"))) {
 	case "arsenal", "full", "classic":
-		toolset = "arsenal (wrappers)"
-	default:
-		toolset = "coder (shell + files)"
+		toolset = "arsenal"
 	}
-	sb.WriteString(row("Toolset", toolset))
-	sb.WriteString("\n")
+	sb.WriteString(row("Toolset", value(toolset)))
 
 	if strings.EqualFold(r.GetProvider(), providerOllama) {
-		sb.WriteString(row("Endpoint", r.GetString("OLLAMA_BASE_URL")))
-		sb.WriteString("\n")
-		sb.WriteString(row("API key", "local · no key required"))
+		sb.WriteString(row("Endpoint", value(r.GetString("OLLAMA_BASE_URL"))))
+		sb.WriteString(row("API key", setupMutedString("no key required")))
 	} else {
-		keyVal := storedKeyStatus(r.GetAPIKey())
+		keyVal := setupMutedString("not set")
 		if masked := maskSecret(r.GetAPIKey()); masked != "" {
-			keyVal = masked
+			keyVal = value(masked)
 		}
 		sb.WriteString(row("API key", keyVal))
 	}
-	sb.WriteString("\n")
 
 	tg := telegramStatus(r)
 	if tg == stateTelOff {
-		sb.WriteString(row("Telegram", tg))
+		sb.WriteString(row("Telegram", setupMutedString("disabled")))
 	} else {
 		sb.WriteString(row("Telegram", setupOnString(tg)))
-	}
-	sb.WriteString("\n")
-
-	sb.WriteString("  " + label("Secondary"))
-	sb.WriteString("\n")
-	const colW = 34
-	var cells []string
-	for _, k := range secondaryKeys {
-		stored := r.GetString(k.configKey)
-		if stored == "" {
-			cells = append(cells, label(k.short)+setupMutedString("· ")+setupMutedString(stateUnset))
-		} else {
-			cells = append(cells, label(k.short)+setupOnString("● ")+setupMutedString(stateSet))
-		}
-	}
-	for i := 0; i < len(cells); i += 2 {
-		left := cells[i]
-		right := ""
-		if i+1 < len(cells) {
-			right = cells[i+1]
-		}
-		sb.WriteString("    " + lipgloss.NewStyle().Width(colW).Render(left) + right + "\n")
 	}
 
 	operator := r.GetOperatorName()
 	if operator == "" {
-		operator = "—"
+		operator = "not set"
+		sb.WriteString(row("Operator", setupMutedString(operator)))
+	} else {
+		sb.WriteString(row("Operator", value(operator)))
 	}
-	sb.WriteString(row("Operator", operator))
-	sb.WriteString("\n")
-	sb.WriteString(row("Agent", r.GetAgentName()))
-	sb.WriteString("\n")
+	sb.WriteString(row("Agent", value(r.GetAgentName())))
+
+	sb.WriteString("\n  " + label("Keys") + "\n")
+	for i := 0; i < len(secondaryKeys); i += 2 {
+		left := secondaryKeys[i]
+		sb.WriteString("    " + lipgloss.NewStyle().Width(12+14).Render(keyState(r, left.short, left.configKey)))
+		if i+1 < len(secondaryKeys) {
+			right := secondaryKeys[i+1]
+			sb.WriteString(keyState(r, right.short, right.configKey))
+		}
+		sb.WriteString("\n")
+	}
 	return sb.String()
+}
+
+func keyState(r configReader, short, configKey string) string {
+	name := lipgloss.NewStyle().Width(12).Foreground(ColorMuted).Render(short)
+	if r.GetString(configKey) == "" {
+		return name + setupMutedString("not set")
+	}
+	return name + setupOnString("set")
 }
 
 // secondaryKeyEntry describes one optional OSINT/provider key the wizard
@@ -453,7 +441,7 @@ func RunSetup(cfg *config.Manager) {
 
 	fmt.Println()
 	fmt.Println(setupPanelStyle.Render(
-		"\n  " + setupTitleStyle.Render("✓  SETUP COMPLETE") + "\n\n" +
+		"\n  " + setupTitleStyle.Render("✓  Setup complete") + "\n\n" +
 			"  " + muted("Configuration saved to ~/.drogonclaw/config.json.") + "\n" +
 			"  " + setupOnString("Launch workspace with:  ./drogonclaw") + "\n" +
 			"  ",
@@ -497,7 +485,7 @@ func runProviderSection(cfg *config.Manager) {
 	model = cfg.GetModel()
 	options := providerModelOptions(provider, cfg)
 	if options == nil {
-		fmt.Println(WarningStyle.Render("  [!] No models available for this provider."))
+		fmt.Println(WarningStyle.Render("  ! No models available for this provider."))
 		return
 	}
 

@@ -42,9 +42,6 @@ func TestSlashCommandRegistryConsistent(t *testing.T) {
 	if !seenname["/help"] {
 		t.Error("registry missing /help")
 	}
-	if !seenname["/commands"] {
-		t.Error("registry missing /commands alias")
-	}
 	if !seenname["/exit"] || !seenname["/quit"] {
 		t.Error("registry missing /exit or /quit alias")
 	}
@@ -106,8 +103,8 @@ func TestHandleSlashCommandAliasesResolveToSameEntry(t *testing.T) {
 	if helpEntry == nil {
 		t.Fatal("could not resolve /help entry")
 	}
-	if !helpEntry.matches("/commands") {
-		t.Error("/commands should resolve to the same entry as /help")
+	if helpEntry.matches("/commands") {
+		t.Error("/commands was removed; it must not resolve")
 	}
 	for i := range slashCommands {
 		if &slashCommands[i] == helpEntry {
