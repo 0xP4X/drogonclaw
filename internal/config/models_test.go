@@ -42,3 +42,29 @@ func TestOpenRouterModelsBundledFallback(t *testing.T) {
 		t.Fatalf("bundled fallback returned no models")
 	}
 }
+
+func TestAnthropicModelsUsesNativeAuthentication(t *testing.T) {
+	key := "test-anthropic-key"
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/v1/models" {
+			t.Errorf("path = %q, want /v1/models", r.URL.Path)
+		}
+		if got := r.Header.Get("x-api-key"); got != key {
+			t.Errorf("x-api-key = %q, want test key", got)
+		}
+		if got := r.Header.Get("anthropic-version"); got != "2023-06-01" {
+			t.Errorf("anthropic-version = %q, want 2023-06-01", got)
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"data":[{"id":"claude-sonnet-4-5"}]}`))
+	}))
+	defer srv.Close()
+
+	ids, err := AnthropicModels(srv.URL+"/v1", key)
+	if err != nil {
+		t.Fatalf("AnthropicModels error: %v", err)
+	}
+	if len(ids) != 1 || ids[0] != "claude-sonnet-4-5" {
+		t.Fatalf("unexpected ids: %v", ids)
+	}
+}

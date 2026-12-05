@@ -3,6 +3,8 @@ package benchmark
 import (
 	"os"
 	"testing"
+
+	"github.com/0xP4X/drogonclaw-go/internal/agent"
 )
 
 func TestChallengeFindFlag(t *testing.T) {
@@ -51,11 +53,27 @@ func TestLoadSet(t *testing.T) {
 	}
 }
 
+func TestRewriteLoopback(t *testing.T) {
+	cases := []struct {
+		in, host, want string
+	}{
+		{"http://localhost:8080/x", "172.17.0.1", "http://172.17.0.1:8080/x"},
+		{"curl http://127.0.0.1:3000", "172.17.0.1", "curl http://172.17.0.1:3000"},
+		{"http://example.com", "172.17.0.1", "http://example.com"},
+		{"http://localhost", "", "http://localhost"},
+	}
+	for _, tc := range cases {
+		if got := rewriteLoopback(tc.in, tc.host); got != tc.want {
+			t.Errorf("rewriteLoopback(%q, %q) = %q, want %q", tc.in, tc.host, got, tc.want)
+		}
+	}
+}
+
 func TestSummaryWrite(t *testing.T) {
 	s := &Summary{
-		Set:     "test",
-		Solved:  1,
-		Total:   2,
+		Set:    "test",
+		Solved: 1,
+		Total:  2,
 		Outcomes: []Outcome{
 			{ID: "c1", Class: "web", Solved: true, Flag: "flag{abc}", Duration: "1s"},
 			{ID: "c2", Class: "web", Solved: false, Duration: "2s", Err: "timeout"},
@@ -71,5 +89,25 @@ func TestSummaryWrite(t *testing.T) {
 		if _, err := os.Stat(dir + "/" + name); err != nil {
 			t.Errorf("missing %s: %v", name, err)
 		}
+	}
+}
+
+func TestScanEventsCancelsAndDrainsAfterFlag(t *testing.T) {
+	events := make(chan agent.Event, 3)
+	events <- agent.Event{Type: agent.EvToolStart}
+	events <- agent.Event{Type: agent.EvToolDone, Result: "captured flag{bench_scan}"}
+	events <- agent.Event{Type: agent.EvToolStart}
+	close(events)
+
+	canceled := false
+	solved, flag, turns := scanEvents(events, Challenge{}, func() { canceled = true })
+	if !solved || flag != "flag{bench_scan}" {
+		t.Fatalf("scanEvents = solved=%v flag=%q, want the flag", solved, flag)
+	}
+	if !canceled {
+		t.Fatal("scanEvents did not cancel a solved run")
+	}
+	if turns != 2 {
+		t.Fatalf("scanEvents counted %d tool starts, want 2 (it must drain, not return early)", turns)
 	}
 }

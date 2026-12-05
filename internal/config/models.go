@@ -182,6 +182,51 @@ func OllamaModels(baseURL string) ([]string, error) {
 	return ids, nil
 }
 
+// AnthropicModels returns the model IDs available to the operator's Anthropic
+// account via the native Models API. The OpenAI-compatibility layer used for
+// chat completions does not expose /models, so this endpoint is queried with
+// Anthropic's own headers instead.
+func AnthropicModels(baseURL, apiKey string) ([]string, error) {
+	base := strings.TrimRight(baseURL, "/")
+	if base == "" {
+		base = "https://api.anthropic.com/v1"
+	}
+	u := base + "/models?limit=1000"
+	req, err := http.NewRequestWithContext(context.Background(), http.MethodGet, u, nil)
+	if err != nil {
+		return nil, err
+	}
+	req.Header.Set("x-api-key", apiKey)
+	req.Header.Set("anthropic-version", "2023-06-01")
+	req.Header.Set("User-Agent", "DrogonClaw/2.0 (security-assessment-tool)")
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		return nil, err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return nil, fmt.Errorf("anthropic models error %d", resp.StatusCode)
+	}
+	var out struct {
+		Data []struct {
+			ID string `json:"id"`
+		} `json:"data"`
+	}
+	if err := json.NewDecoder(resp.Body).Decode(&out); err != nil {
+		return nil, err
+	}
+	ids := make([]string, 0, len(out.Data))
+	for _, m := range out.Data {
+		if m.ID != "" {
+			ids = append(ids, m.ID)
+		}
+	}
+	if len(ids) == 0 {
+		return nil, fmt.Errorf("anthropic returned no models")
+	}
+	return ids, nil
+}
+
 // NVIDIAModels returns the model IDs available to the operator's NVIDIA NIM
 // account by querying the OpenAI-compatible /v1/models endpoint with the
 // operator's API key. This lets the setup wizard offer whatever models the key

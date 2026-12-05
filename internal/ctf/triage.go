@@ -214,7 +214,7 @@ func validateBinary(path string, contents []byte) []Observation {
 	// Check for common binary exploitation indicators
 	content := string(contents)
 	indicators := []struct {
-		name  string
+		name    string
 		pattern string
 	}{
 		{"NX disabled (executable stack)", "execstack"},
