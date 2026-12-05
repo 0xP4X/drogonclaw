@@ -3784,12 +3784,18 @@ OUTPUT ONLY THE SOURCE CODE. NO EXPLANATIONS. NO MARKDOWN.`, command)
 					}
 				}
 
+				priority := 0
+				if p, ok := tm["priority"].(float64); ok {
+					priority = int(p)
+				}
+
 				tasks = append(tasks, SubagentTask{
 					ID:        id,
 					Name:      tName,
 					Tool:      tool,
 					Context:   contextStr,
 					Args:      tArgs,
+					Priority:  priority,
 					DependsOn: deps,
 				})
 			}

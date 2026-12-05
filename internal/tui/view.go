@@ -554,6 +554,9 @@ func (m Model) renderStatusReport() string {
 	sb.WriteString(row("Session", value(m.sessionID)))
 	sb.WriteString(row("Phase", renderSidebarPhase(m.phase)))
 	sb.WriteString(row("Mode", value(mode)))
+	sb.WriteString(row("Provider", value(m.cfg.GetProvider())))
+	sb.WriteString(row("Model", value(m.cfg.GetModel())))
+	sb.WriteString(row("Toolset", value(m.cfg.GetToolset())))
 	sb.WriteString(row("Activity", value(running)))
 	sb.WriteString(row("Engine", value(m.sandbox.RuntimeLabel())))
 	sb.WriteString(row("Autopilot", onOff(m.autopilot)))
@@ -993,7 +996,7 @@ func matchHints(input string) []cmdHint {
 		return nil
 	}
 	lowerInput := strings.ToLower(input)
-	if strings.HasPrefix(lowerInput, "/set ") || strings.HasPrefix(lowerInput, "/config set ") {
+	if strings.HasPrefix(lowerInput, "/config set ") {
 		return matchConfigHints(input)
 	}
 	var out []cmdHint
@@ -1019,7 +1022,7 @@ var configKeys = []cmdHint{
 	{cmd: "EVASION", desc: "Evasion level (high/medium/low, alias: OPSEC)"},
 	{cmd: "SANDBOX", desc: "Docker sandbox (on/off, alias: ISOLATION)"},
 	{cmd: "ISOLATION", desc: "Docker sandbox (on/off, alias: SANDBOX)"},
-	{cmd: "THEME", desc: "Color theme (dark/light/dracula/nord/gruvbox)"},
+	{cmd: "THEME", desc: "Color theme (ember/github/light/dracula/nord/gruvbox)"},
 	{cmd: "AI_PROVIDER", desc: "AI provider (openrouter/nvidia/openai/gemini/ollama)"},
 	{cmd: "AI_MODEL", desc: "Model name for current provider"},
 }
@@ -1031,9 +1034,6 @@ func matchConfigHints(input string) []cmdHint {
 	if strings.HasPrefix(lower, "/config set ") {
 		prefix = input[:len("/config set ")]
 		after = strings.TrimSpace(input[len("/config set "):])
-	} else if strings.HasPrefix(lower, "/set ") {
-		prefix = input[:len("/set ")]
-		after = strings.TrimSpace(input[len("/set "):])
 	}
 	q := strings.ToLower(after)
 	var out []cmdHint

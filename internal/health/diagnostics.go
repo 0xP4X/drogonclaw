@@ -6,6 +6,7 @@ import (
 	"os"
 	"os/exec"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/charmbracelet/lipgloss"
@@ -174,7 +175,7 @@ var toolsByCategory = []struct {
 	{
 		Label: "Documentation / Reporting",
 		Tools: []ToolDef{
-{Name: "pandoc", Category: "docs"},
+			{Name: "pandoc", Category: "docs"},
 			{Name: "weasyprint", Category: "docs", Cmd: "python3 -c \"import weasyprint\""},
 			{Name: "pdflatex", Category: "docs"},
 			{Name: "jq", Category: "docs"},
@@ -309,29 +310,24 @@ func RunDiagnosticsWithWidth(ctx context.Context, sb *sandbox.Docker, width int)
 		tools []toolResult
 	}
 
+	probed := probeAllTools(ctx, sb, sandboxReady)
+
 	var results []catResult
 	overallTotal := 0
 	overallPresent := 0
 
-	for _, cat := range toolsByCategory {
+	for ci, cat := range toolsByCategory {
 		present := 0
 		total := len(cat.Tools)
 		toolResults := make([]toolResult, 0, total)
 
-		for _, tool := range cat.Tools {
-			var found bool
-			if sandboxReady {
-				found = probeSandbox(ctx, sb, tool.Name, tool.Cmd)
-			} else {
-				found = probeLocal(tool.Name, tool.Cmd)
-			}
-
-			if found {
+		for ti, tool := range cat.Tools {
+			if probed[ci][ti] {
 				present++
 			}
 			toolResults = append(toolResults, toolResult{
 				name:     tool.Name,
-				found:    found,
+				found:    probed[ci][ti],
 				critical: tool.Critical,
 			})
 		}
@@ -411,6 +407,35 @@ func RunDiagnosticsWithWidth(ctx context.Context, sb *sandbox.Docker, width int)
 
 	return out.String()
 }
+
+// probeAllTools checks every tool concurrently (bounded), so a full health run
+// costs roughly one slow probe instead of one per tool. Results are indexed by
+// category and tool position, so rendering order is unchanged.
+func probeAllTools(ctx context.Context, sb *sandbox.Docker, sandboxReady bool) [][]bool {
+	found := make([][]bool, len(toolsByCategory))
+	var wg sync.WaitGroup
+	sem := make(chan struct{}, healthProbeConcurrency)
+	for ci, cat := range toolsByCategory {
+		found[ci] = make([]bool, len(cat.Tools))
+		for ti, tool := range cat.Tools {
+			wg.Add(1)
+			go func(ci, ti int, tool ToolDef) {
+				defer wg.Done()
+				sem <- struct{}{}
+				defer func() { <-sem }()
+				if sandboxReady {
+					found[ci][ti] = probeSandbox(ctx, sb, tool.Name, tool.Cmd)
+				} else {
+					found[ci][ti] = probeLocal(tool.Name, tool.Cmd)
+				}
+			}(ci, ti, tool)
+		}
+	}
+	wg.Wait()
+	return found
+}
+
+const healthProbeConcurrency = 8
 
 func renderCategoryBlock(label string, pct, total int, tools []toolResult, width int) string {
 	width = maxInt(44, width)

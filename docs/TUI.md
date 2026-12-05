@@ -150,7 +150,8 @@ DrogonClaw supports multiple color themes:
 
 ```bash
 # Available themes
-/theme dark       # Default GitHub-inspired dark theme
+/theme ember      # Default warm charcoal theme (alias: dark)
+/theme github     # GitHub-inspired dark theme
 /theme light      # Light theme for daytime use
 /theme dracula    # Dracula color scheme
 /theme nord       # Nord color scheme
