@@ -96,7 +96,7 @@ func main() {
 
 	opts, err := parseCLI(os.Args[1:])
 	if err != nil {
-		fmt.Fprintf(os.Stderr, "  [x] %v\n\n", err)
+		fmt.Fprintf(os.Stderr, "  ✗ %v\n\n", err)
 		printCLIUnknownError(os.Stderr)
 		os.Exit(2)
 	}
@@ -110,14 +110,14 @@ func main() {
 
 	provider, sb, manifest, err := runStartup(cfg, opts.forceSandbox)
 	if err != nil {
-		fmt.Fprintf(os.Stderr, "  [x] Startup failed: %v\n", err)
+		fmt.Fprintf(os.Stderr, "  ✗ Startup failed: %v\n", err)
 		os.Exit(1)
 	}
 	tracker := billing.New(nil)
 	provider.SetUsageCallback(tracker.Record)
 
 	if sb == nil {
-		fmt.Fprintf(os.Stderr, "  [x] Sandbox initialization failed\n")
+		fmt.Fprintf(os.Stderr, "  ✗ Sandbox initialization failed\n")
 		os.Exit(1)
 	}
 
@@ -136,7 +136,7 @@ func main() {
 
 	lootDb, err := memory.NewLootDB()
 	if err != nil {
-		fmt.Fprintf(os.Stderr, "  [!] Loot DB init failed: %v\n", err)
+		fmt.Fprintf(os.Stderr, "  ! Loot DB init failed: %v\n", err)
 	} else {
 		defer lootDb.Close()
 	}
@@ -146,7 +146,7 @@ func main() {
 
 	go func() {
 		if _, err := intel.LoadCVEDatabase(); err != nil {
-			fmt.Fprintf(os.Stderr, "  [!] CVE DB load failed: %v\n", err)
+			fmt.Fprintf(os.Stderr, "  ! CVE DB load failed: %v\n", err)
 		}
 	}()
 
@@ -161,8 +161,8 @@ func main() {
 
 	if opts.action == actionDaemon {
 		if tgGateway == nil {
-			fmt.Fprintf(os.Stderr, "  [x] Cannot run in daemon mode: Telegram gateway is not configured.\n")
-			fmt.Fprintf(os.Stderr, "  [!] Run './drogonclaw setup' to configure Telegram.\n")
+			fmt.Fprintf(os.Stderr, "  ✗ Cannot run in daemon mode: Telegram gateway is not configured.\n")
+			fmt.Fprintf(os.Stderr, "  ! Run './drogonclaw setup' to configure Telegram.\n")
 			os.Exit(1)
 		}
 		fmt.Println("  [+] DrogonClaw running in Daemon mode. Listening via Telegram...")
@@ -181,7 +181,7 @@ func main() {
 
 	model, err := tui.New(orch, graph, opsecMgr, cfg, manifest, sb)
 	if err != nil {
-		fmt.Fprintf(os.Stderr, "  [x] TUI init failed: %v\n", err)
+		fmt.Fprintf(os.Stderr, "  ✗ TUI init failed: %v\n", err)
 		os.Exit(1)
 	}
 	model.SetTracker(tracker)
@@ -197,7 +197,7 @@ func main() {
 	)
 
 	if _, err := p.Run(); err != nil {
-		fmt.Fprintf(os.Stderr, "  [x] TUI crashed: %v\n", err)
+		fmt.Fprintf(os.Stderr, "  ✗ TUI crashed: %v\n", err)
 		os.Exit(1)
 	}
 
@@ -266,23 +266,23 @@ func runBenchmark(cfg *config.Manager, args []string) {
 		outDir = "benchmark_runs"
 	}
 
-	fmt.Printf("  [*] Loading benchmark set: %s\n", setPath)
+	fmt.Printf("  · Loading benchmark set: %s\n", setPath)
 	set, err := benchmark.LoadSet(setPath)
 	if err != nil {
-		fmt.Fprintf(os.Stderr, "  [x] %v\n", err)
+		fmt.Fprintf(os.Stderr, "  ✗ %v\n", err)
 		os.Exit(1)
 	}
-	fmt.Printf("  [*] %d challenges loaded. Running (timeout %s each, concurrency %d)...\n", len(set.Challenges), timeout, concurrency)
+	fmt.Printf("  · %d challenges loaded. Running (timeout %s each, concurrency %d)...\n", len(set.Challenges), timeout, concurrency)
 
 	summary, err := benchmark.Run(context.Background(), set, cfg, benchmark.RunMode{ChallengeTimeout: timeout, Concurrency: concurrency})
 	if err != nil {
-		fmt.Fprintf(os.Stderr, "  [x] benchmark run failed: %v\n", err)
+		fmt.Fprintf(os.Stderr, "  ✗ benchmark run failed: %v\n", err)
 		os.Exit(1)
 	}
 
 	reportPath, err := summary.Write(outDir)
 	if err != nil {
-		fmt.Fprintf(os.Stderr, "  [x] writing report: %v\n", err)
+		fmt.Fprintf(os.Stderr, "  ✗ writing report: %v\n", err)
 		os.Exit(1)
 	}
 
@@ -332,17 +332,17 @@ func runWhitebox(cfg *config.Manager, args []string) {
 	}
 
 	if targetURL == "" && repoPath == "" {
-		fmt.Fprintln(os.Stderr, "  [x] whitebox requires -u <url> and/or -r <repo>")
+		fmt.Fprintln(os.Stderr, "  ✗ whitebox requires -u <url> and/or -r <repo>")
 		os.Exit(1)
 	}
 
 	provider, sb, manifest, err := runStartup(cfg, nil)
 	if err != nil {
-		fmt.Fprintf(os.Stderr, "  [x] Startup failed: %v\n", err)
+		fmt.Fprintf(os.Stderr, "  ✗ Startup failed: %v\n", err)
 		os.Exit(1)
 	}
 	if sb == nil {
-		fmt.Fprintln(os.Stderr, "  [x] Sandbox initialization failed")
+		fmt.Fprintln(os.Stderr, "  ✗ Sandbox initialization failed")
 		os.Exit(1)
 	}
 
@@ -356,7 +356,7 @@ func runWhitebox(cfg *config.Manager, args []string) {
 
 	lootDb, err := memory.NewLootDB()
 	if err != nil {
-		fmt.Fprintf(os.Stderr, "  [!] Loot DB init failed: %v\n", err)
+		fmt.Fprintf(os.Stderr, "  ! Loot DB init failed: %v\n", err)
 	} else {
 		defer lootDb.Close()
 	}
@@ -364,7 +364,7 @@ func runWhitebox(cfg *config.Manager, args []string) {
 	validator := agent.NewEvidenceValidator(provider)
 	tools := agent.NewToolRegistry(manifest, sb, validator, lootDb, cfg, graph, provider)
 
-	fmt.Printf("  [*] White-box assessment: url=%s repo=%s verify=%v\n", targetURL, repoPath, verify)
+	fmt.Printf("  · White-box assessment: url=%s repo=%s verify=%v\n", targetURL, repoPath, verify)
 
 	rep, err := whitebox.Run(context.Background(), whitebox.Config{
 		TargetURL: targetURL,
@@ -374,13 +374,13 @@ func runWhitebox(cfg *config.Manager, args []string) {
 		Verify:    verify,
 	}, tools, graph, lootDb)
 	if err != nil {
-		fmt.Fprintf(os.Stderr, "  [x] whitebox run failed: %v\n", err)
+		fmt.Fprintf(os.Stderr, "  ✗ whitebox run failed: %v\n", err)
 		os.Exit(1)
 	}
 
 	path, err := rep.Write(outDir)
 	if err != nil {
-		fmt.Fprintf(os.Stderr, "  [x] writing report: %v\n", err)
+		fmt.Fprintf(os.Stderr, "  ✗ writing report: %v\n", err)
 		os.Exit(1)
 	}
 
@@ -404,38 +404,48 @@ func runHeadlessPrompt(orch *agent.Orchestrator, prompt string, outputFormat str
 		_ = orch.Execute(ctx, prompt, events)
 	}()
 
-	var finalAnswer strings.Builder
+	showProgress := !quiet && outputFormat != "json"
+	var answer strings.Builder
 	var executedTools []string
+	streamed := false
+	var lastDetail string
 
 	for ev := range events {
 		switch ev.Type {
 		case agent.EvToolStart:
 			executedTools = append(executedTools, ev.Tool)
-			if !quiet && outputFormat != "json" {
-				fmt.Fprintf(os.Stderr, "  [*] Executing: %s (%s)\n", ev.Tool, ev.Args)
+			lastDetail = ev.Detail
+			if showProgress {
+				fmt.Fprintf(os.Stderr, "  ⏺ %s  %s\n", agent.ToolLabel(ev.Tool), ev.Detail)
 			}
 		case agent.EvToolDone:
-			if !quiet && outputFormat != "json" {
-				fmt.Fprintf(os.Stderr, "  [✓] Completed: %s\n", ev.Tool)
+			if showProgress {
+				fmt.Fprintf(os.Stderr, "  ✓ %s  %s\n", agent.ToolLabel(ev.Tool), lastDetail)
+				printToolPreview(os.Stderr, ev.Result)
 			}
 		case agent.EvToken:
-			finalAnswer.WriteString(ev.Content)
+			streamed = true
+			answer.WriteString(ev.Content)
 			if outputFormat == "text" && !quiet {
 				fmt.Print(ev.Content)
 			}
 		case agent.EvDone:
-			if finalAnswer.Len() == 0 {
-				finalAnswer.WriteString(ev.Content)
+			if !streamed && strings.TrimSpace(ev.Content) != "" {
+				answer.WriteString(ev.Content)
+				if outputFormat == "text" && !quiet {
+					fmt.Println(strings.TrimSpace(ev.Content))
+				}
 			}
 		case agent.EvError:
-			if !quiet && outputFormat != "json" {
-				fmt.Fprintf(os.Stderr, "  [x] Error: %s\n", ev.Content)
+			if showProgress {
+				fmt.Fprintf(os.Stderr, "  ✗ Error: %s\n", ev.Content)
 			}
 		}
 	}
 
-	res := strings.TrimSpace(finalAnswer.String())
-	if outputFormat == "json" {
+	res := strings.TrimSpace(answer.String())
+	switch {
+	case outputFormat == "json":
 		outObj := map[string]any{
 			"prompt":    prompt,
 			"response":  res,
@@ -444,10 +454,31 @@ func runHeadlessPrompt(orch *agent.Orchestrator, prompt string, outputFormat str
 		}
 		b, _ := json.MarshalIndent(outObj, "", "  ")
 		fmt.Println(string(b))
-	} else if quiet {
+	case quiet:
 		fmt.Println(res)
-	} else if finalAnswer.Len() == 0 {
-		fmt.Println(res)
+	case streamed:
+		fmt.Println()
+	}
+}
+
+// printToolPreview shows the first lines of a tool result, indented under the
+// tool line, so headless runs show what each step returned.
+func printToolPreview(w *os.File, result string) {
+	const maxLines, maxWidth = 4, 160
+	lines := strings.Split(strings.TrimSpace(result), "\n")
+	for i, line := range lines {
+		if i == maxLines {
+			fmt.Fprintf(w, "      … %d more lines\n", len(lines)-maxLines)
+			break
+		}
+		line = strings.TrimRight(line, " \t")
+		if line == "" {
+			continue
+		}
+		if len(line) > maxWidth {
+			line = line[:maxWidth] + "…"
+		}
+		fmt.Fprintf(w, "      %s\n", line)
 	}
 }
 

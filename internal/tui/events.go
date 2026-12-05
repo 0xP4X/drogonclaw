@@ -9,7 +9,6 @@ import (
 	"github.com/0xP4X/drogonclaw-go/internal/agent"
 	"github.com/charmbracelet/bubbles/textarea"
 	tea "github.com/charmbracelet/bubbletea"
-	"github.com/charmbracelet/lipgloss"
 )
 
 type WelcomeBannerMsg struct {
@@ -95,7 +94,7 @@ func (m *Model) handleAgentEvent(ev agent.Event) []tea.Cmd {
 		m.stepCount++
 
 		// Track recent tools for sidebar display (keep last 10)
-		m.recentTools = append([]string{ev.Tool}, m.recentTools...)
+		m.recentTools = append([]string{agent.ToolLabel(ev.Tool)}, m.recentTools...)
 		if len(m.recentTools) > 10 {
 			m.recentTools = m.recentTools[:10]
 		}
@@ -111,7 +110,8 @@ func (m *Model) handleAgentEvent(ev agent.Event) []tea.Cmd {
 		}
 
 		// Compact: single start row without args in transcript
-		m.appendLine(ToolStartStyle.Render(glyphBullet + " " + ev.Tool))
+		m.activeToolArg = ev.Detail
+		m.appendLine(m.toolRow(m.theme.Accent, agent.ToolLabel(ev.Tool), ev.Detail, "", false))
 		m.activeToolLine = len(m.lines) - 1
 
 	case agent.EvToolDone:
@@ -156,14 +156,13 @@ func (m *Model) handleAgentEvent(ev agent.Event) []tea.Cmd {
 
 		// Replace start row with compact completion row
 		completionLine := ""
-		dur := elapsed.Round(10 * time.Millisecond).String()
-		bullet, mark := m.theme.Success, glyphDone
+		meta := elapsed.Round(10 * time.Millisecond).String()
+		bullet := m.theme.Success
 		if isError {
-			bullet, mark = m.theme.Error, glyphFail
+			bullet = m.theme.Error
+			meta = "failed · " + meta
 		}
-		completionLine = lipgloss.NewStyle().Foreground(bullet).Render(glyphBullet) + " " +
-			lipgloss.NewStyle().Foreground(m.theme.Text).Bold(true).Render(ev.Tool) +
-			HintDescStyle.Render("  "+mark+" "+dur)
+		completionLine = m.toolRow(bullet, agent.ToolLabel(ev.Tool), m.activeToolArg, meta, isError)
 		if m.activeToolLine >= 0 && m.activeToolLine < len(m.lines) {
 			m.lines[m.activeToolLine] = completionLine
 		} else {

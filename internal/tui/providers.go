@@ -64,7 +64,7 @@ func (m *Model) handleProvidersCommand(_ string) (*Model, tea.Cmd) {
 
 	var sb strings.Builder
 	sb.WriteString("\n")
-	sb.WriteString(SectionHeaderStyle.Render("  PROVIDER HEALTH DASHBOARD") + "\n")
+	sb.WriteString(SectionHeaderStyle.Render("  Provider health") + "\n")
 	sb.WriteString(SectionRuleStyle.Render("  "+strings.Repeat("─", 68)) + "\n\n")
 
 	// Active provider banner

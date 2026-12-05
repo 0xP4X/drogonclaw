@@ -75,6 +75,7 @@ type Model struct {
 	pendingConfirm string
 	activeToolName string
 	activeToolLine int
+	activeToolArg  string
 	ctrlCAt        time.Time
 	activeMode     string
 	activeChain    *intel.AttackChain
@@ -246,7 +247,6 @@ func (m Model) Init() tea.Cmd {
 	var cmds []tea.Cmd
 	cmds = append(cmds, m.spinner.Tick, textarea.Blink, tea.SetWindowTitle("DrogonClaw"))
 
-
 	// Show welcome banner if no provider has been configured yet.
 	// GetProvider() defaults to "openrouter" so we must check the raw key.
 	if m.cfg.GetString("AI_PROVIDER") == "" && m.cfg.GetString("OPENROUTER_API_KEY") == "" && m.cfg.GetString("OPENAI_API_KEY") == "" {
@@ -267,7 +267,7 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if msg.Show {
 			var sb strings.Builder
 			sb.WriteString("\n")
-			sb.WriteString(SectionHeaderStyle.Render("  ⚡ WELCOME TO DROGONCLAW") + "\n")
+			sb.WriteString(SectionHeaderStyle.Render("  Welcome to DrogonClaw") + "\n")
 			sb.WriteString(SectionRuleStyle.Render("  "+strings.Repeat("─", 60)) + "\n\n")
 			sb.WriteString(HintDescStyle.Render("  Configuration required. Run /setup to get started:") + "\n\n")
 			sb.WriteString(InfoStyle.Render("  /setup        Launch interactive configuration wizard") + "\n")
@@ -302,7 +302,7 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			if m.executing && m.cancelFn != nil {
 				if time.Since(m.ctrlCAt) < 2*time.Second {
 					m.cancelFn()
-					m.appendLine(WarningStyle.Render("  [!] Execution halted by user."))
+					m.appendLine(WarningStyle.Render("  ! Execution halted by user."))
 					m.executing = false
 					m.activeToolName = ""
 					m.ctrlCAt = time.Time{}
@@ -311,7 +311,7 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 					}
 				} else {
 					m.ctrlCAt = time.Now()
-					m.appendLine(WarningStyle.Render("  [!] Press Ctrl+C again within 2s to abort execution."))
+					m.appendLine(WarningStyle.Render("  ! Press Ctrl+C again within 2s to abort execution."))
 				}
 			} else {
 				return m, tea.Quit
@@ -347,7 +347,7 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			if m.autopilot {
 				state = "AUTOPILOT"
 			}
-			m.appendLine(WarningStyle.Render(fmt.Sprintf("  [!] Mode: %s", state)))
+			m.appendLine(WarningStyle.Render(fmt.Sprintf("  ! Mode: %s", state)))
 			return m, nil
 		}
 
@@ -362,7 +362,7 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if msg.String() == "ctrl+d" {
 			// Show cost
 			if m.tracker == nil {
-				m.appendLine(WarningStyle.Render("  [!] No token tracker active."))
+				m.appendLine(WarningStyle.Render("  ! No token tracker active."))
 			} else {
 				m.appendLine(m.tracker.Render())
 			}
@@ -383,7 +383,6 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.copyConversation()
 			return m, nil
 		}
-
 
 		// Leader key handling
 		if msg.String() == "ctrl+x" {
@@ -574,7 +573,7 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 					m.appendLine(m.userMessageLine(rawInput))
 					if answer == "n" || answer == "no" || answer == "skip" ||
 						answer == "cancel" || answer == "deny" || answer == "reject" {
-						m.appendLine(WarningStyle.Render(fmt.Sprintf("  [✗] Skipped %s at operator's request.", tool)))
+						m.appendLine(WarningStyle.Render(fmt.Sprintf("  ✗ Skipped %s at operator's request.", tool)))
 						core.GlobalHitL.Resolve("REJECTED")
 					} else {
 						m.appendLine(ToolDoneStyle.Render("  ✓ Approved. Resuming execution..."))
@@ -696,9 +695,9 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.cfg.Set("USE_SANDBOX", fmt.Sprintf("%t", !msg.Enabled))
 			m.appendLine(ErrorStyle.Render(fmt.Sprintf("  [x] Runtime switch failed: %v", msg.Err)))
 			if !msg.Enabled {
-				m.appendLine(WarningStyle.Render("  [!] Still using Docker sandbox mode. Use /health to verify runtime state."))
+				m.appendLine(WarningStyle.Render("  ! Still using Docker sandbox mode. Use /health to verify runtime state."))
 			} else {
-				m.appendLine(WarningStyle.Render("  [!] Still using native Kali mode. Use /health to verify runtime state."))
+				m.appendLine(WarningStyle.Render("  ! Still using native Kali mode. Use /health to verify runtime state."))
 			}
 		} else if msg.Enabled {
 			m.appendLine(ToolDoneStyle.Render("  [OK] Docker sandbox enabled. Tools now run inside the Kali container."))
@@ -725,7 +724,7 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if msg.Err != nil {
 			m.appendLine(WarningStyle.Render(fmt.Sprintf("  [~] Pager exited: %v", msg.Err)))
 		} else {
-			m.appendLine(InfoStyle.Render("  [i] Returned to DrogonClaw."))
+			m.appendLine(InfoStyle.Render("  · Returned to DrogonClaw."))
 		}
 
 	case EditorFinishedMsg:
@@ -737,9 +736,9 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			} else if rerr == nil && strings.TrimSpace(string(data)) != "" {
 				m.input.SetValue(strings.TrimRight(string(data), "\n"))
 				m.input.CursorEnd()
-				m.appendLine(InfoStyle.Render("  [i] Prompt loaded from editor. Press Enter to run (or edit it first)."))
+				m.appendLine(InfoStyle.Render("  · Prompt loaded from editor. Press Enter to run (or edit it first)."))
 			} else {
-				m.appendLine(InfoStyle.Render("  [i] Editor closed with an empty prompt."))
+				m.appendLine(InfoStyle.Render("  · Editor closed with an empty prompt."))
 			}
 		}
 
@@ -1003,7 +1002,7 @@ func (m Model) renderSections() string {
 	_ = os.MkdirAll(dataDir, 0755)
 	entries, err := os.ReadDir(dataDir)
 	if err != nil {
-		return ErrorStyle.Render(fmt.Sprintf("  [✗] Failed to read sections: %v", err))
+		return ErrorStyle.Render(fmt.Sprintf("  ✗ Failed to read sections: %v", err))
 	}
 
 	var sections []string
@@ -1034,7 +1033,7 @@ func (m Model) renderSections() string {
 	}
 
 	var sb strings.Builder
-	sb.WriteString(SectionHeaderStyle.Render("  PREVIOUS SECTIONS:"))
+	sb.WriteString(SectionHeaderStyle.Render("  Previous sections"))
 	sb.WriteString("\n")
 	for _, s := range sections {
 		sb.WriteString(s)
@@ -1047,12 +1046,12 @@ func (m Model) renderSections() string {
 func (m *Model) switchSection(sectionID string) {
 	target := strings.TrimSpace(sectionID)
 	if target == "" {
-		m.appendLine(ErrorStyle.Render("  [✗] Section ID cannot be empty."))
+		m.appendLine(ErrorStyle.Render("  ✗ Section ID cannot be empty."))
 		return
 	}
 
 	if target == m.sessionID {
-		m.appendLine(WarningStyle.Render("  [!] Already in section " + target))
+		m.appendLine(WarningStyle.Render("  ! Already in section " + target))
 		return
 	}
 

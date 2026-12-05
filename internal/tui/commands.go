@@ -30,7 +30,7 @@ func stripANSI(s string) string {
 // helpfulError shows error + available options + example
 func helpfulError(title string, details string, options []string, example string) string {
 	var sb strings.Builder
-	sb.WriteString(ErrorStyle.Render(fmt.Sprintf("  [✗] %s", title)) + "\n")
+	sb.WriteString(ErrorStyle.Render(fmt.Sprintf("  ✗ %s", title)) + "\n")
 	if details != "" {
 		sb.WriteString(WarningStyle.Render(fmt.Sprintf("      %s", details)) + "\n")
 	}
@@ -115,7 +115,7 @@ func operationsCommands() []slashCommand {
 			args:     "<target>",
 			run: func(m *Model, args string) (*Model, tea.Cmd) {
 				if args == "" {
-					m.appendLine(ErrorStyle.Render("  [✗] Usage: /analyze <target>"))
+					m.appendLine(ErrorStyle.Render("  ✗ Usage: /analyze <target>"))
 					return m, nil
 				}
 				profile := m.targetAnalyzer.Analyze(args)
@@ -143,7 +143,7 @@ func operationsCommands() []slashCommand {
 			args:     "<target>",
 			run: func(m *Model, args string) (*Model, tea.Cmd) {
 				if args == "" {
-					m.appendLine(ErrorStyle.Render("  [✗] Usage: /profile <target-domain-or-ip>"))
+					m.appendLine(ErrorStyle.Render("  ✗ Usage: /profile <target-domain-or-ip>"))
 					return m, nil
 				}
 				m2, ctx, events, cmd := m.beginTask(90*time.Second, "planning", "Building target profile", 8)
@@ -175,7 +175,7 @@ func operationsCommands() []slashCommand {
 			args:     "<file-or-dir>",
 			run: func(m *Model, args string) (*Model, tea.Cmd) {
 				if args == "" {
-					m.appendLine(ErrorStyle.Render("  [✗] Usage: /ctf <local-file-or-directory>"))
+					m.appendLine(ErrorStyle.Render("  ✗ Usage: /ctf <local-file-or-directory>"))
 					return m, nil
 				}
 				m2, ctx, events, cmd := m.beginTask(2*time.Minute, "planning", "Running CTF triage", 8)
@@ -199,7 +199,7 @@ func operationsCommands() []slashCommand {
 			args:     "<objective>",
 			run: func(m *Model, args string) (*Model, tea.Cmd) {
 				if args == "" {
-					m.appendLine(ErrorStyle.Render("  [✗] Usage: /swarm <mission objective>"))
+					m.appendLine(ErrorStyle.Render("  ✗ Usage: /swarm <mission objective>"))
 					return m, nil
 				}
 				m2, ctx, events, cmd := m.beginTask(120*time.Minute, "planning", "Swarm commander engaged", 32)
@@ -243,7 +243,7 @@ func controlsCommands() []slashCommand {
 				// /config set KEY VALUE
 				parts := strings.SplitN(strings.TrimSpace(args), " ", 3)
 				if len(parts) < 3 || strings.ToLower(parts[0]) != "set" {
-					m.appendLine(ErrorStyle.Render("  [✗] Usage: /config set KEY VALUE"))
+					m.appendLine(ErrorStyle.Render("  ✗ Usage: /config set KEY VALUE"))
 					return m, nil
 				}
 				key, val := parts[1], parts[2]
@@ -258,7 +258,7 @@ func controlsCommands() []slashCommand {
 			run: func(m *Model, args string) (*Model, tea.Cmd) {
 				parts := strings.SplitN(strings.TrimSpace(args), " ", 2)
 				if len(parts) != 2 {
-					m.appendLine(ErrorStyle.Render("  [✗] Usage: /set KEY VALUE"))
+					m.appendLine(ErrorStyle.Render("  ✗ Usage: /set KEY VALUE"))
 					m.appendLine(HintDescStyle.Render("      Example: /set EXECUTION_MODE autonomous"))
 					return m, nil
 				}
@@ -302,7 +302,7 @@ func controlsCommands() []slashCommand {
 					if m.autopilot {
 						state = "on"
 					}
-					m.appendLine(InfoStyle.Render(fmt.Sprintf("  [i] Autopilot: %s — use /auto on/off", state)))
+					m.appendLine(InfoStyle.Render(fmt.Sprintf("  · Autopilot: %s — use /auto on/off", state)))
 					return m, nil
 				}
 				return m.handleConfigSet("AUTOPILOT", args)
@@ -311,7 +311,7 @@ func controlsCommands() []slashCommand {
 		{
 			names:    []string{"/toolset"},
 			category: catControls,
-			desc:     "Switch agent interface: coder (shell + files) or arsenal (curated wrappers)",
+			desc:     "Agent interface: coder (shell) or arsenal (wrappers)",
 			args:     "[coder|arsenal]",
 			run: func(m *Model, args string) (*Model, tea.Cmd) {
 				if strings.TrimSpace(args) == "" {
@@ -319,7 +319,7 @@ func controlsCommands() []slashCommand {
 					if m.cfg != nil {
 						mode = m.cfg.GetToolset()
 					}
-					m.appendLine(InfoStyle.Render(fmt.Sprintf("  [i] Toolset: %s — use /toolset coder|arsenal", mode)))
+					m.appendLine(InfoStyle.Render(fmt.Sprintf("  · Toolset: %s — use /toolset coder|arsenal", mode)))
 					return m, nil
 				}
 				return m.handleConfigSet("TOOLSET", args)
@@ -342,7 +342,7 @@ func (m *Model) handleConfigSet(key, val string) (*Model, tea.Cmd) {
 		case "off", "false", "manual":
 			enabled = false
 		default:
-			m.appendLine(ErrorStyle.Render(fmt.Sprintf("  [✗] Invalid value %q for %s", val, key)))
+			m.appendLine(ErrorStyle.Render(fmt.Sprintf("  ✗ Invalid value %q for %s", val, key)))
 			m.appendLine(HintDescStyle.Render("      Use: on/off (aliases: autonomous/manual, true/false)"))
 			return m, nil
 		}
@@ -359,10 +359,10 @@ func (m *Model) handleConfigSet(key, val string) (*Model, tea.Cmd) {
 		switch strings.ToLower(val) {
 		case "off", "on", "low", "medium", "high":
 			m.opsecMgr.SetLevel(val)
-			m.appendLine(ToolDoneStyle.Render(fmt.Sprintf("  ✓ OPSEC/stealth level: %s", strings.ToUpper(string(m.opsecMgr.Level())))))
+			m.appendLine(ToolDoneStyle.Render(fmt.Sprintf("  ✓ Stealth level: %s", strings.ToLower(string(m.opsecMgr.Level())))))
 			m.appendLine(HintDescStyle.Render("      System prompt will include stealth directives on the next run."))
 		default:
-			m.appendLine(ErrorStyle.Render("  [✗] OPSEC level must be: off, on, low, medium, or high"))
+			m.appendLine(ErrorStyle.Render("  ✗ OPSEC level must be: off, on, low, medium, or high"))
 			m.appendLine(HintDescStyle.Render("      Example: /set OPSEC high  (alias: /set EVASION high)"))
 			return m, nil
 		}
@@ -385,7 +385,7 @@ func (m *Model) handleConfigSet(key, val string) (*Model, tea.Cmd) {
 			mode = "arsenal"
 		}
 		if mode != "coder" && mode != "arsenal" {
-			m.appendLine(ErrorStyle.Render("  [✗] TOOLSET must be coder or arsenal"))
+			m.appendLine(ErrorStyle.Render("  ✗ TOOLSET must be coder or arsenal"))
 			m.appendLine(HintDescStyle.Render("      coder: shell + file tools (default) · arsenal: curated security wrappers"))
 			return m, nil
 		}
@@ -398,7 +398,7 @@ func (m *Model) handleConfigSet(key, val string) (*Model, tea.Cmd) {
 				m.orch.UpdateSystemPrompt(m.promptRefresher())
 			}
 		}
-		m.appendLine(ToolDoneStyle.Render(fmt.Sprintf("  ✓ Toolset: %s", strings.ToUpper(mode))))
+		m.appendLine(ToolDoneStyle.Render(fmt.Sprintf("  ✓ Toolset: %s", strings.ToLower(mode))))
 		if mode == "coder" {
 			m.appendLine(HintDescStyle.Render("      The model now hacks through shell_execute + files instead of curated wrappers."))
 		} else {
@@ -410,7 +410,7 @@ func (m *Model) handleConfigSet(key, val string) (*Model, tea.Cmd) {
 		m.appendLine(ToolDoneStyle.Render(fmt.Sprintf("  ✓ %s set to: %s", key, truncate(val, 40))))
 
 	default:
-		m.appendLine(WarningStyle.Render(fmt.Sprintf("  [!] Unknown setting: %s", key)))
+		m.appendLine(WarningStyle.Render(fmt.Sprintf("  ! Unknown setting: %s", key)))
 		m.appendLine(HintDescStyle.Render("  Available: AUTOPILOT/EXECUTION_MODE, OPSEC/EVASION, SANDBOX/ISOLATION, THEME, TOOLSET, AI_PROVIDER, AI_MODEL"))
 	}
 	return m, nil
@@ -444,7 +444,7 @@ func sessionCommands() []slashCommand {
 			desc:     "Token usage breakdown: input/output tokens and estimated cost",
 			run: func(m *Model, _ string) (*Model, tea.Cmd) {
 				if m.tracker == nil {
-					m.appendLine(WarningStyle.Render("  [!] No token tracker active."))
+					m.appendLine(WarningStyle.Render("  ! No token tracker active."))
 				} else {
 					m.appendLine(m.tracker.Render())
 				}
@@ -496,7 +496,7 @@ func sessionCommands() []slashCommand {
 			desc:     "Run the interactive configuration wizard",
 			run: func(m *Model, _ string) (*Model, tea.Cmd) {
 				needSetup = true
-				m.appendLine(InfoStyle.Render("  [i] Launching setup wizard — DrogonClaw will restart afterward."))
+				m.appendLine(InfoStyle.Render("  · Launching setup wizard — DrogonClaw will restart afterward."))
 				return m, tea.Quit
 			},
 		},
@@ -505,7 +505,7 @@ func sessionCommands() []slashCommand {
 			category: catSession,
 			desc:     "Clear session memory and start fresh",
 			run: func(m *Model, _ string) (*Model, tea.Cmd) {
-				m.appendLine(WarningStyle.Render("  [!] Clear session? This will delete all findings, credentials, and flags."))
+				m.appendLine(WarningStyle.Render("  ! Clear session? This will delete all findings, credentials, and flags."))
 				m.appendLine(InfoStyle.Render("      Type 'yes' to confirm, or 'no' to cancel"))
 				m.pendingConfirm = "new"
 				return m, nil
@@ -517,7 +517,7 @@ func sessionCommands() []slashCommand {
 			desc:     "Resume interrupted execution from last checkpoint",
 			run: func(m *Model, _ string) (*Model, tea.Cmd) {
 				if m.recovery == nil {
-					m.appendLine(WarningStyle.Render("  [!] No interrupted mission available."))
+					m.appendLine(WarningStyle.Render("  ! No interrupted mission available."))
 					return m, nil
 				}
 				m.appendLine(InfoStyle.Render(fmt.Sprintf("  [⟳] Resuming: %s", m.recovery.Objective)))
@@ -565,7 +565,7 @@ func sessionCommands() []slashCommand {
 func (m *Model) handleFindingsSummary() (*Model, tea.Cmd) {
 	var sb strings.Builder
 	sb.WriteString("\n")
-	sb.WriteString(SectionHeaderStyle.Render("  🎯 DISCOVERED FINDINGS & LOOT SUMMARY") + "\n")
+	sb.WriteString(SectionHeaderStyle.Render("  Findings and loot") + "\n")
 	sb.WriteString(SectionRuleStyle.Render("  "+strings.Repeat("─", 64)) + "\n\n")
 
 	if len(m.findings) == 0 {
@@ -616,7 +616,7 @@ func uiCommands() []slashCommand {
 			desc:     "Toggle the sidebar panel (Ctrl+B)",
 			run: func(m *Model, _ string) (*Model, tea.Cmd) {
 				if !m.showSidebar && m.width < sidebarMinWidth+20 {
-					m.appendLine(WarningStyle.Render(fmt.Sprintf("  [!] Terminal too narrow for the sidebar (needs ≥ %d columns).", sidebarMinWidth+20)))
+					m.appendLine(WarningStyle.Render(fmt.Sprintf("  ! Terminal too narrow for the sidebar (needs ≥ %d columns).", sidebarMinWidth+20)))
 					return m, nil
 				}
 				m.showSidebar = !m.showSidebar
@@ -748,7 +748,7 @@ func (m *Model) handleThemeCommand(args string) (*Model, tea.Cmd) {
 		return m, nil
 	}
 	if _, ok := Themes[normalizeThemeName(name)]; !ok {
-		m.appendLine(ErrorStyle.Render(fmt.Sprintf("  [✗] Unknown theme: %s", name)))
+		m.appendLine(ErrorStyle.Render(fmt.Sprintf("  ✗ Unknown theme: %s", name)))
 		m.appendLine(HintDescStyle.Render(fmt.Sprintf("  Available: %s", strings.Join(ListThemes(), ", "))))
 		return m, nil
 	}
@@ -928,7 +928,7 @@ func (m *Model) handleModeCommand(args string) {
 	default:
 		chain, ok := intel.GetChainByName(args)
 		if !ok {
-			m.appendLine(ErrorStyle.Render(fmt.Sprintf("  [✗] Unknown methodology: %s. Type /mode to list.", args)))
+			m.appendLine(ErrorStyle.Render(fmt.Sprintf("  ✗ Unknown methodology: %s. Type /mode to list.", args)))
 			return
 		}
 		m.activeChain = chain
@@ -985,7 +985,7 @@ type PagerFinishedMsg struct {
 func (m *Model) openViewportInPager() (tea.Cmd, string) {
 	content := m.viewport.View()
 	if strings.TrimSpace(content) == "" {
-		return nil, WarningStyle.Render("  [!] Nothing to view yet.")
+		return nil, WarningStyle.Render("  ! Nothing to view yet.")
 	}
 
 	plain := stripANSI(stripXMLTags(content))

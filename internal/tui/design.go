@@ -105,3 +105,22 @@ func (m *Model) userMessageLine(raw string) string {
 func brandText(s string) string {
 	return lipgloss.NewStyle().Foreground(DefaultTheme.Primary).Bold(true).Render(s)
 }
+
+// toolRow renders one tool call on a single line: a coloured bullet, the short
+// label, the argument that says what it is doing, and an optional trailing
+// status such as the duration or "failed".
+func (m *Model) toolRow(bullet lipgloss.Color, label, detail, meta string, failed bool) string {
+	row := lipgloss.NewStyle().Foreground(bullet).Render(glyphBullet) + " " +
+		lipgloss.NewStyle().Foreground(m.theme.Text).Bold(true).Render(label)
+	if detail != "" {
+		row += "  " + lipgloss.NewStyle().Foreground(m.theme.TextMuted).Render(detail)
+	}
+	if meta != "" {
+		style := lipgloss.NewStyle().Foreground(m.theme.TextDim)
+		if failed {
+			style = lipgloss.NewStyle().Foreground(m.theme.Error)
+		}
+		row += "  " + style.Render(meta)
+	}
+	return row
+}
