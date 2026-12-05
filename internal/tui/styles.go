@@ -185,7 +185,6 @@ var GruvboxTheme = Theme{
 
 // Themes registry — single source of truth for theme names
 var Themes = map[string]Theme{
-	"dark":    DefaultTheme,
 	"ember":   DefaultTheme,
 	"github":  GitHubTheme,
 	"light":   LightTheme,
@@ -213,7 +212,11 @@ func ListThemes() []string {
 }
 
 func normalizeThemeName(s string) string {
-	return strings.ToLower(strings.TrimSpace(s))
+	n := strings.ToLower(strings.TrimSpace(s))
+	if n == "dark" {
+		return "ember"
+	}
+	return n
 }
 
 // Style helpers

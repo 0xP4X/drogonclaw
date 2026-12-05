@@ -262,7 +262,7 @@ func controlsCommands() []slashCommand {
 		{
 			names:    []string{"/theme"},
 			category: catControls,
-			desc:     "Switch color theme (dark|light|dracula|nord|gruvbox)",
+			desc:     "Switch color theme (ember|github|light|dracula|nord|gruvbox)",
 			args:     "[name]",
 			run: func(m *Model, args string) (*Model, tea.Cmd) {
 				return m.handleThemeCommand(args)
@@ -314,7 +314,7 @@ func controlsCommands() []slashCommand {
 	}
 }
 
-// handleConfigSet handles /set and /config set operations
+// handleConfigSet applies one `/config set KEY VALUE` operation.
 func (m *Model) handleConfigSet(key, val string) (*Model, tea.Cmd) {
 	key = strings.ToUpper(strings.TrimSpace(key))
 	val = strings.TrimSpace(val)
@@ -349,7 +349,7 @@ func (m *Model) handleConfigSet(key, val string) (*Model, tea.Cmd) {
 			m.appendLine(HintDescStyle.Render("      System prompt will include stealth directives on the next run."))
 		default:
 			m.appendLine(ErrorStyle.Render("  ✗ OPSEC level must be: off, on, low, medium, or high"))
-			m.appendLine(HintDescStyle.Render("      Example: /set OPSEC high  (alias: /set EVASION high)"))
+			m.appendLine(HintDescStyle.Render("      Example: /config set OPSEC high"))
 			return m, nil
 		}
 
@@ -386,18 +386,22 @@ func (m *Model) handleConfigSet(key, val string) (*Model, tea.Cmd) {
 		}
 		m.appendLine(ToolDoneStyle.Render(fmt.Sprintf("  ✓ Toolset: %s", strings.ToLower(mode))))
 		if mode == "coder" {
-			m.appendLine(HintDescStyle.Render("      The model now hacks through shell_execute + files instead of curated wrappers."))
+			m.appendLine(HintDescStyle.Render("      The agent works through shell and file tools instead of curated wrappers."))
 		} else {
 			m.appendLine(HintDescStyle.Render("      Full wrapper catalog restored (nmap/nuclei/sqlmap/etc.)."))
 		}
 
-	case "AI_PROVIDER", "AI_MODEL":
+	case "AI_MODEL":
+		return m.handleModelsCommand(val)
+
+	case "AI_PROVIDER":
 		m.cfg.Set(key, val)
-		m.appendLine(ToolDoneStyle.Render(fmt.Sprintf("  ✓ %s set to: %s", key, truncate(val, 40))))
+		m.appendLine(ToolDoneStyle.Render(fmt.Sprintf("  ✓ AI_PROVIDER saved: %s", truncate(val, 40))))
+		m.appendLine(HintDescStyle.Render("      Restart DrogonClaw to switch the active provider. Use /models to change the model now."))
 
 	default:
 		m.appendLine(WarningStyle.Render(fmt.Sprintf("  ! Unknown setting: %s", key)))
-		m.appendLine(HintDescStyle.Render("  Available: AUTOPILOT/EXECUTION_MODE, OPSEC/EVASION, SANDBOX/ISOLATION, THEME, TOOLSET, AI_PROVIDER, AI_MODEL"))
+		m.appendLine(HintDescStyle.Render("  Available: AUTOPILOT, OPSEC, SANDBOX, THEME, TOOLSET, AI_PROVIDER, AI_MODEL"))
 	}
 	return m, nil
 }
@@ -706,7 +710,7 @@ func parseModelIndex(s string) int {
 func (m *Model) handleThemeCommand(args string) (*Model, tea.Cmd) {
 	name := strings.TrimSpace(strings.ToLower(args))
 	if name == "" {
-		current := m.cfg.GetTheme()
+		current := normalizeThemeName(m.cfg.GetTheme())
 		var sb strings.Builder
 		sb.WriteString(SectionHeaderStyle.Render("  AVAILABLE THEMES") + "\n")
 		sb.WriteString(SectionRuleStyle.Render("  "+strings.Repeat("─", 48)) + "\n\n")
@@ -738,8 +742,10 @@ func (m *Model) handleThemeCommand(args string) (*Model, tea.Cmd) {
 
 func themeDescription(name string) string {
 	switch normalizeThemeName(name) {
-	case "dark":
-		return "GitHub-inspired dark (default)"
+	case "ember":
+		return "Warm charcoal with one signal colour (default)"
+	case "github":
+		return "GitHub-inspired dark"
 	case "light":
 		return "Light theme for daytime"
 	case "dracula":
@@ -778,10 +784,8 @@ func (m *Model) handleSlashCommand(raw string) (*Model, tea.Cmd) {
 		m.appendLine(renderHelp())
 		return m, nil
 	}
-	args := ""
-	if len(parts) > 1 {
-		args = strings.Join(parts[1:], " ")
-	}
+	trimmed := strings.TrimSpace(raw)
+	args := strings.TrimSpace(trimmed[len(parts[0]):])
 	for _, c := range slashCommands {
 		if c.matches(name) {
 			return c.run(m, args)
@@ -829,11 +833,9 @@ func suggestCommands(input string) []string {
 		return fuzzy
 	}
 	deprecatedHints := map[string][]string{
-		"/stealth": {"/set OPSEC high/medium/low"},
-		"/sandbox": {"/set SANDBOX on/off"},
-		"/opsec":   {"/set OPSEC high/medium/low"},
-		"/auto":    {"/auto on/off"},
-		"/c":       {"/copy", "/clear", "/cost"},
+		"/stealth": {"/config set OPSEC high|medium|low"},
+		"/opsec":   {"/config set OPSEC high|medium|low"},
+		"/sandbox": {"/config set SANDBOX on|off"},
 	}
 	if hints, ok := deprecatedHints[input]; ok {
 		return hints
@@ -929,9 +931,10 @@ func (m *Model) handleModeCommand(args string) {
 // to the system clipboard. DrogonClaw runs in the terminal's alternate screen,
 // which has no scrollback, so the only reliable way to copy real output is to
 // export it. The plain-text file is always written as a fallback.
-func (m *Model) copyConversation() string {
+func (m *Model) copyConversation() {
 	if len(m.lines) == 0 {
-		return ""
+		m.appendLine(WarningStyle.Render("  ! Nothing to copy yet."))
+		return
 	}
 
 	plain := stripANSI(stripXMLTags(strings.Join(m.lines, "\n")))
@@ -942,11 +945,16 @@ func (m *Model) copyConversation() string {
 	}
 	path := filepath.Join(dir, "drogonclaw_transcript.txt")
 	if werr := os.WriteFile(path, []byte(plain+"\n"), 0600); werr != nil {
-		return ""
+		m.appendLine(ErrorStyle.Render(fmt.Sprintf("  ✗ Could not save transcript: %v", werr)))
+		return
 	}
 
-	_ = copyToClipboard(plain)
-	return ""
+	if copyToClipboard(plain) {
+		m.appendLine(ToolDoneStyle.Render("  ✓ Transcript copied to clipboard"))
+	} else {
+		m.appendLine(WarningStyle.Render("  ! No clipboard tool found (install wl-copy, xclip or xsel)."))
+	}
+	m.appendLine(HintDescStyle.Render("      Saved: " + path))
 }
 
 // PagerFinishedMsg is sent after the external pager process completes.
