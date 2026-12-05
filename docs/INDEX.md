@@ -75,7 +75,7 @@ reference and tips in [telegram.md](telegram.md).
 
 All commands derive from one registry — `/help` is always the authority.
 
-- `/workflow [name|off]` (`/mode` alias) — Select attack workflow methodology
+- `/mode [name|off]` — Select attack workflow methodology
 - `/analyze <target>` — Classify target and determine attack path
 - `/skills [query]` — List/search available execution modules
 - `/profile <target>` — Build passive intelligence profile
@@ -87,14 +87,14 @@ All commands derive from one registry — `/help` is always the authority.
 - `/cost` — Token usage & cost
 - `/timeline` — Execution log with durations & results
 - `/findings` — Detection summary (vulns, creds, flags)
-- `/config [set KEY VALUE]` / `/set <KEY> <VALUE>` — View or modify settings
+- `/config [set KEY VALUE]` — View or modify settings
 - `/providers` — Provider health & routing dashboard
 - `/theme [name]` — Switch color theme (dark/light/dracula/nord/gruvbox)
-- `/set EXECUTION_MODE [manual|autonomous]` — Runtime: autonomous execution
-- `/set EVASION [high|medium|low]` — Rate-limiting & evasion
-- `/set ISOLATION [on|off]` — Docker sandbox isolation
+- `/config set EXECUTION_MODE [manual|autonomous]` — Runtime: autonomous execution
+- `/config set EVASION [high|medium|low]` — Rate-limiting & evasion
+- `/config set ISOLATION [on|off]` — Docker sandbox isolation
 - `/setup` `/new` `/resume` `/copy` `/clear` `/exit` — Session lifecycle
-- `/sidebar` `/details` — Display toggles (Ctrl+B / Ctrl+T)
+- `/sidebar` — Toggle the sidebar (Ctrl+B); `/subagents` — live subagent panel
 - `/help` — Full command reference
 
 ## Keyboard Shortcuts

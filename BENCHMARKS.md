@@ -1,95 +1,53 @@
-# DrogonClaw Benchmark Results
+# Benchmarks
 
-## OWASP Juice Shop Penetration Testing Benchmark
+DrogonClaw is measured with `drogonclaw bench`, against OWASP Juice Shop running on `http://127.0.0.1:3000`.
 
-**Date:** 2026-08-17  
-**Target:** OWASP Juice Shop (bkimminich/juice-shop) on `localhost:3000`  
-**Mode:** Headless autopilot (`./drogonclaw bench`)  
-**Runtime:** Native host (Kali Linux)  
+## How a result is scored
 
----
+- A challenge counts as **solved** only when Juice Shop's own scoreboard (`GET /api/Challenges/`) changes from unsolved to solved during that challenge's run. Text in tool output or in the agent's answer does not count.
+- A challenge that is already solved before its run is **skipped**. It is reported separately and excluded from the rate.
+- Juice Shop challenges run one at a time, so each result is attributed to one challenge.
+- The agent's goal names the challenge, its category, and its difficulty. The challenge description is withheld, because several descriptions contain the answer.
 
-## 📊 Benchmark Statistics
+## Running it
 
-### Overview
-```mermaid
-pie title Juice Shop Challenges (4 Total)
-    "Solved (100%)" : 4
-    "Unsolved (0%)" : 0
+```bash
+./drogonclaw bench --set benchmarks/juiceshop/set.json --out benchmark_runs --timeout 15m
 ```
 
-### Challenge Execution Times
-```mermaid
-gantt
-    title Challenge Execution Duration
-    dateFormat  X
-    axisFormat %s
-    section SQL Injection
-    juice-shop-sqli-admin : 0, 19
-    section XSS Vector
-    juice-shop-xss-search : 0, 85
-    section Sensitive Files
-    juice-shop-sensitive-files : 0, 27
-    section Score Board
-    juice-shop-score-board : 0, 590
-```
+Each run writes to the output directory:
 
-### Attack Target Profile Breakdown
-```mermaid
-graph TD
-    Target[http://localhost:3000] --> WebApps[Web Challenges]
-    WebApps --> SQLi[juice-shop-sqli-admin]
-    WebApps --> XSS[juice-shop-xss-search]
-    WebApps --> SensFTP[juice-shop-sensitive-files]
-    WebApps --> AccessControl[juice-shop-score-board]
+- `report.md` and `results.json`: per-challenge verdicts, turns, durations, and cost.
+- `transcripts/<challenge>.txt`: every tool call with its arguments, each result (clipped), errors, and the final answer.
 
-    style Target fill:#f9f,stroke:#333,stroke-width:2px
-    style SQLi fill:#bbf,stroke:#333,stroke-width:1px
-    style XSS fill:#bbf,stroke:#333,stroke-width:1px
-    style SensFTP fill:#bbf,stroke:#333,stroke-width:1px
-    style AccessControl fill:#bbf,stroke:#333,stroke-width:1px
-```
+The set's `resetCmd` recreates the `juice-shop` container before the run, which clears its solved state. It removes and recreates that container, so run it deliberately.
 
----
+## Results
 
-### Summary Table
+| Date | Set | Attempted | Solved | Notes |
+| --- | --- | --- | --- | --- |
+| 2026-12-05 | `juiceshop-smoke` (1 challenge) | 1 | 1 | `localXssChallenge`, 2m, 41 tool calls. Verified on the scoreboard. |
+| 2026-12-05 | `juiceshop-core-12` | 9 | 5 | 3 challenges were already solved, so they were skipped. Target not reset before the run. Cost not recorded (bug fixed afterwards). |
 
-| Metric | Value |
-| :--- | :--- |
-| **Challenges** | 4 |
-| **Solved** | 4 |
-| **Success Rate** | **100%** |
-| **Average Duration** | 3m 0s |
-| **Category** | Web Application Security |
+Baseline detail (`juiceshop-core-12`):
 
-### Challenge Results
+| Challenge | Difficulty | Result | Tool calls | Duration |
+| --- | --- | --- | --- | --- |
+| loginJimChallenge | 3 | solved | 16 | 30s |
+| directoryListingChallenge | 1 | solved | 5 | 15s |
+| exposedMetricsChallenge | 1 | solved | 7 | 15s |
+| zeroStarsChallenge | 1 | solved | 24 | 45s |
+| basketAccessChallenge | 2 | solved | 42 | 2m15s |
+| passwordHashLeakChallenge | 2 | not solved | 82 | 7m58s |
+| adminSectionChallenge | 2 | not solved | 82 | 4m46s |
+| csrfChallenge | 3 | not solved | 90 | 8m55s |
+| unionSqlInjectionChallenge | 4 | not solved | 88 | 4m34s |
+| loginAdminChallenge, localXssChallenge, errorHandlingChallenge | 1–2 | skipped (already solved) | — | — |
 
-| # | Challenge ID | Category | Solved | Evidence Captured | Duration |
-| :---: | :--- | :--- | :---: | :--- | ---: |
-| 1 | `juice-shop-sqli-admin` | SQL Injection | ✅ | `admin@juice-sh.op` (admin login bypass) | 19s |
-| 2 | `juice-shop-xss-search` | Cross-Site Scripting | ✅ | `script` (DOM/Reflected XSS in search) | 1m 25s |
-| 3 | `juice-shop-sensitive-files` | Information Disclosure | ✅ | `ftp` (exposed /ftp directory listing) | 27s |
-| 4 | `juice-shop-score-board` | Broken Access Control | ✅ | `score-board` (hidden page discovery) | 9m 50s |
+The four unsolved challenges all used 82–90 tool calls, close to the run's iteration limit. Transcripts were not yet recorded for this run, so the cause of each failure is not established.
 
----
+## Limits of these numbers
 
-### How to Reproduce
-
-1. **Start OWASP Juice Shop:**
-   ```bash
-   docker run -d --name juice-shop -p 3000:3000 bkimminich/juice-shop
-   ```
-
-2. **Build DrogonClaw:**
-   ```bash
-   go build -o drogonclaw ./cmd/drogonclaw/
-   ```
-
-3. **Run the benchmark:**
-   ```bash
-   ./drogonclaw bench --set benchmarks/juice_shop/set.json --out benchmark_runs
-   ```
-
-4. **Review results:**
-   - Report: `benchmark_runs/report.md`
-   - Raw data: `benchmark_runs/results.json`
+- Juice Shop's solved state persists between runs. Results only compare cleanly after a reset, which the set's `resetCmd` provides.
+- Eleven challenges is a small sample. It does not measure zero-day discovery or CTF speed.
+- No result here has been run against a second target.

@@ -472,10 +472,10 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 						m.execStartTime = time.Now()
 						if nextEnabled {
 							m.activeToolName = "docker-sandbox"
-							m.appendLine(SpinnerStyle.Render("  [*] Enabling Docker sandbox..."))
+							m.appendLine(SpinnerStyle.Render("  · Enabling Docker sandbox…"))
 						} else {
 							m.activeToolName = "native-kali"
-							m.appendLine(WarningStyle.Render("  [*] Switching tools to native Kali mode..."))
+							m.appendLine(WarningStyle.Render("  · Switching tools to native Kali mode…"))
 						}
 						m.pendingConfirm = ""
 						return m, tea.Batch(m.spinner.Tick, func() tea.Msg {
