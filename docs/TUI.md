@@ -92,7 +92,7 @@ Commands are grouped the same way `/help` renders them — one registry, zero dr
 
 | Command | Arguments | Description |
 |---------|-----------|-------------|
-| `/workflow` `/mode` | `[name\|off]` | Select attack workflow methodology |
+| `/mode` | `[name\|off]` | Select attack workflow methodology |
 | `/analyze` | `<target>` | Classify target and determine attack path |
 | `/skills` | `[query]` | List/search available execution modules |
 | `/profile` | `<target>` | Build passive intelligence profile |
@@ -105,16 +105,15 @@ Commands are grouped the same way `/help` renders them — one registry, zero dr
 | Command | Arguments | Description |
 |---------|-----------|-------------|
 | `/config` | `[set KEY VALUE]` | View or modify settings (provider, model, theme, execution) |
-| `/set` | `<KEY> <VALUE>` | Quickly set a config value (alias: `/config set`) |
 | `/providers` | - | Provider health & routing status dashboard |
-| `/theme` | `[name]` | Switch color theme (dark/light/dracula/nord/gruvbox) |
+| `/theme` | `[name]` | Switch color theme (dark/light/dracula/nord/gruvbox/github/ember) |
 | `/auto` | `[on\|off]` | Toggle autopilot — auto-accept long-running tools (`Ctrl+A`) |
 
-Runtime controls via `/set` / `/config set`:
+Runtime controls via `/config set KEY VALUE`:
 
 | Setting | Values | Description |
 |---------|--------|-------------|
-| `EXECUTION_MODE` `AUTOPILOT` | `manual` / `autonomous` | Enable autonomous execution (alias: `AUTOPILOT on/off`) |
+| `EXECUTION_MODE` `AUTOPILOT` | `manual` / `autonomous` (or `on`/`off`) | Enable autonomous execution |
 | `EVASION` `OPSEC` | `high` / `medium` / `low` | Rate-limiting & evasion level |
 | `ISOLATION` `SANDBOX` | `on` / `off` | Docker sandbox isolation |
 
@@ -140,7 +139,6 @@ Runtime controls via `/set` / `/config set`:
 | Command | Arguments | Description |
 |---------|-----------|-------------|
 | `/sidebar` | - | Toggle sidebar panel (Ctrl+B) |
-| `/details` | - | Toggle tool detail panel (Ctrl+T) |
 
 ---
 
@@ -343,10 +341,10 @@ After successful exploits, DrogonClaw automatically saves techniques as reusable
 
 **Custom Execution Controls:**
 ```bash
-# Runtime controls are now unified under /set and /config set
-/set EXECUTION_MODE autonomous   # enable autonomous execution
-/set EVASION high                # high/medium/low evasion
-/set ISOLATION on                # Docker sandbox on/off
+# Runtime controls live under /config set
+/config set EXECUTION_MODE autonomous   # enable autonomous execution
+/config set EVASION high                # high/medium/low evasion
+/config set ISOLATION on                # Docker sandbox on/off
 ```
 
 ---

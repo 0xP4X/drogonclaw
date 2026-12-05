@@ -99,7 +99,7 @@ func buildSlashCommands() []slashCommand {
 func operationsCommands() []slashCommand {
 	return []slashCommand{
 		{
-			names:    []string{"/workflow", "/mode"},
+			names:    []string{"/mode"},
 			category: catOperations,
 			desc:     "Select attack workflow",
 			args:     "[name|off]",
@@ -248,21 +248,6 @@ func controlsCommands() []slashCommand {
 				}
 				key, val := parts[1], parts[2]
 				return m.handleConfigSet(key, val)
-			},
-		},
-		{
-			names:    []string{"/set"},
-			category: catControls,
-			desc:     "Quickly set a config value (alias: /config set)",
-			args:     "<KEY> <VALUE>",
-			run: func(m *Model, args string) (*Model, tea.Cmd) {
-				parts := strings.SplitN(strings.TrimSpace(args), " ", 2)
-				if len(parts) != 2 {
-					m.appendLine(ErrorStyle.Render("  ✗ Usage: /set KEY VALUE"))
-					m.appendLine(HintDescStyle.Render("      Example: /set EXECUTION_MODE autonomous"))
-					return m, nil
-				}
-				return m.handleConfigSet(parts[0], parts[1])
 			},
 		},
 		{
@@ -419,7 +404,7 @@ func (m *Model) handleConfigSet(key, val string) (*Model, tea.Cmd) {
 func sessionCommands() []slashCommand {
 	return []slashCommand{
 		{
-			names:    []string{"/help", "/commands"},
+			names:    []string{"/help"},
 			category: catSession,
 			desc:     "Show the complete command reference",
 			run: func(m *Model, _ string) (*Model, tea.Cmd) {
@@ -456,7 +441,7 @@ func sessionCommands() []slashCommand {
 			category: catSession,
 			desc:     "Environment diagnostics: Docker, dependencies, sandbox readiness",
 			run: func(m *Model, _ string) (*Model, tea.Cmd) {
-				m.appendLine(SpinnerStyle.Render("  [*] Running diagnostic checks..."))
+				m.appendLine(SpinnerStyle.Render("  · Running diagnostic checks…"))
 				m.phase = "verifying"
 				m.phaseDetail = "Diagnostics"
 				m.executing = true
@@ -520,11 +505,11 @@ func sessionCommands() []slashCommand {
 					m.appendLine(WarningStyle.Render("  ! No interrupted mission available."))
 					return m, nil
 				}
-				m.appendLine(InfoStyle.Render(fmt.Sprintf("  [⟳] Resuming: %s", m.recovery.Objective)))
+				m.appendLine(InfoStyle.Render(fmt.Sprintf("  · Resuming: %s", m.recovery.Objective)))
 				m.appendLine(HintDescStyle.Render(fmt.Sprintf("      Last checkpoint: %v", m.recovery.UpdatedAt)))
 				m.lastObjective = m.recovery.Objective
 				m2, ctx, events, cmd := m.beginTask(120*time.Minute, "recovering", "Restoring last durable checkpoint", 32)
-				m.appendLine(SpinnerStyle.Render("  [*] Restoring context. Interrupted tool will be verified before retry."))
+				m.appendLine(SpinnerStyle.Render("  · Restoring context. The interrupted tool is verified before any retry."))
 				m.recovery = nil
 				orch := m.orch
 				go func() { _ = orch.Resume(ctx, events) }()
@@ -584,7 +569,7 @@ func (m *Model) handleFindingsSummary() (*Model, tea.Cmd) {
 			if evidence == "" {
 				evidence = display
 			}
-			badge := ToolDoneStyle.Render(" [FIND] ")
+			badge := ToolDoneStyle.Render(" FINDING ")
 			low := strings.ToLower(f)
 			switch {
 			case strings.Contains(low, "flag") || strings.Contains(low, "ctf"):
@@ -620,39 +605,25 @@ func uiCommands() []slashCommand {
 					return m, nil
 				}
 				m.showSidebar = !m.showSidebar
-				state := "OFF"
+				state := "off"
 				if m.showSidebar {
-					state = "ON"
+					state = "on"
 				}
-				m.appendLine(InfoStyle.Render(fmt.Sprintf("  [sidebar] %s", state)))
+				m.appendLine(InfoStyle.Render(fmt.Sprintf("  · Sidebar %s", state)))
 				return m, nil
 			},
 		},
 		{
-			names:    []string{"/details"},
-			category: catUI,
-			desc:     "Toggle the tool detail panel (Ctrl+T)",
-			run: func(m *Model, _ string) (*Model, tea.Cmd) {
-				m.showToolDetail = !m.showToolDetail
-				state := "OFF"
-				if m.showToolDetail {
-					state = "ON"
-				}
-				m.appendLine(InfoStyle.Render(fmt.Sprintf("  [details] %s", state)))
-				return m, nil
-			},
-		},
-		{
-			names:    []string{"/subagents", "/tasks", "/agents"},
+			names:    []string{"/subagents"},
 			category: catUI,
 			desc:     "Live subagent task panel (Ctrl+X s)",
 			run: func(m *Model, _ string) (*Model, tea.Cmd) {
 				m.toggleSubagentsPanel()
-				state := "CLOSED"
+				state := "closed"
 				if m.showSubagents {
-					state = "OPEN"
+					state = "open"
 				}
-				m.appendLine(InfoStyle.Render(fmt.Sprintf("  [subagents] %s — %d tracked", state, len(m.subagents))))
+				m.appendLine(InfoStyle.Render(fmt.Sprintf("  · Subagents %s · %d tracked", state, len(m.subagents))))
 				return m, nil
 			},
 		},
@@ -669,7 +640,7 @@ func (m *Model) handleModelsCommand(args string) (*Model, tea.Cmd) {
 	if arg != "" {
 		if idx := parseModelIndex(arg); idx > 0 {
 			// Async index -> id resolution so UI stays responsive.
-			m.appendLine(SpinnerStyle.Render(fmt.Sprintf("  [*] Resolving model #%d for %s ...", idx, providerCopy)))
+			m.appendLine(SpinnerStyle.Render(fmt.Sprintf("  · Resolving model #%d for %s…", idx, providerCopy)))
 			m2, ctx, events, cmd := m.beginTask(15*time.Second, "verifying", "models", 4)
 			targetArg := arg
 			go func() {

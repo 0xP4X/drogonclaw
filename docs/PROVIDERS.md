@@ -363,7 +363,7 @@ For proxies or custom endpoints:
 Evasive rate-limiting is controlled via:
 
 ```bash
-> /set EVASION high      # high / medium / low  (alias: /set OPSEC high)
+> /config set EVASION high      # high / medium / low  (alias: OPSEC)
 > /config set EVASION medium
 
 # Adaptive throttling respects 429/503 + Retry-After
