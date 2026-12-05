@@ -147,8 +147,8 @@ func RunLocalTriage(ctx context.Context, task LocalTask) (Result, error) {
 			binaryObs := validateBinary(path, contents)
 			result.Observations = append(result.Observations, binaryObs...)
 		}
-		scanObservation(&result, seen, flagRE, "file", path, contents)
 		inspectArchive(ctx, &result, seen, flagRE, path, contents)
+		scanObservation(&result, seen, flagRE, "file", path, contents)
 	}
 
 	sort.Strings(result.Candidates)
