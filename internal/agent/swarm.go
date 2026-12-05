@@ -31,7 +31,6 @@ func NewSwarmCommander(provider *Provider, tools *ToolRegistry, sysPrompt, sessi
 func (s *SwarmCommander) ExecuteSwarm(ctx context.Context, mission string, events chan<- Event) (string, error) {
 	events <- Event{Type: EvStatus, Content: "Commander analyzing mission for swarm distribution..."}
 
-	// Fast generation of tasks without parsing JSON structure
 	tasks, err := s.splitMission(ctx, mission)
 	if err != nil {
 		events <- Event{Type: EvError, Content: fmt.Sprintf("Warning: could not intelligently split mission. Executing as a single vector: %v", err)}
@@ -52,14 +51,14 @@ func (s *SwarmCommander) ExecuteSwarm(ctx context.Context, mission string, event
 		go func(idx int, t string) {
 			defer wg.Done()
 
-			// We must drain the orchestrator's event channel or it blocks
 			agentEvents := make(chan Event, 32)
 			orch := NewOrchestrator(s.provider, s.tools, s.sysPrompt, fmt.Sprintf("%s-agent-%d", s.sessionID, idx), s.graph, 100)
 
 			var finalOutput string
+			drained := make(chan struct{})
 			go func() {
+				defer close(drained)
 				for e := range agentEvents {
-					// Route the agent's progress back to the main UI stream with a prefix
 					if e.Type == EvStatus {
 						events <- Event{Type: EvStatus, Content: fmt.Sprintf("[Agent %d] %s", idx+1, e.Content)}
 					}
@@ -70,6 +69,7 @@ func (s *SwarmCommander) ExecuteSwarm(ctx context.Context, mission string, event
 			}()
 
 			errs[idx] = orch.Execute(ctx, t, agentEvents)
+			<-drained
 			results[idx] = fmt.Sprintf("### Report from Agent %d (Vector: %s)\n%s\n", idx+1, t, finalOutput)
 		}(i, task)
 	}
@@ -117,6 +117,9 @@ Mission: %s`, mission)
 
 	if len(tasks) == 0 {
 		return []string{mission}, nil
+	}
+	if len(tasks) > 3 {
+		tasks = tasks[:3]
 	}
 	return tasks, nil
 }

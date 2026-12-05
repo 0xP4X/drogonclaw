@@ -19,6 +19,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -196,15 +197,14 @@ func (sm *SubagentManager) ExecuteParallel(ctx context.Context, tasks []Subagent
 			}
 		}
 
-		// Run ready tasks with concurrency limit — acquire inside the
-		// goroutine so the dispatch loop never blocks when len(ready) > maxConc.
+		sort.SliceStable(ready, func(i, j int) bool { return ready[i].Priority > ready[j].Priority })
 		var wg sync.WaitGroup
 		sem := make(chan struct{}, sm.maxConc)
 
 		for _, task := range ready {
+			sem <- struct{}{}
 			wg.Add(1)
 			go func(t SubagentTask) {
-				sem <- struct{}{}
 				defer func() { <-sem }()
 				defer wg.Done()
 
