@@ -2,6 +2,7 @@ package agent
 
 import (
 	"fmt"
+	"strings"
 
 	"github.com/openai/openai-go"
 )
@@ -19,6 +20,13 @@ const keepFullToolResults = 4
 
 // staleToolResultChars is the preview kept for an elided tool result.
 const staleToolResultChars = 320
+
+// toolResultMessage builds the tool-role message that answers one tool call.
+// openai.ToolMessage takes (content, toolCallID); passing them the other way
+// makes every tool loop fail on the provider's tool_call_id check.
+func toolResultMessage(toolCallID, content string) openai.ChatCompletionMessageParamUnion {
+	return openai.ToolMessage(content, toolCallID)
+}
 
 // elideStaleToolResults returns the payload to send to the model. Tool results
 // older than the last keepFullToolResults are cut to a short preview with a
@@ -50,4 +58,30 @@ func elideStaleToolResults(msgs []openai.ChatCompletionMessageParamUnion) []open
 		out[i] = openai.ToolMessage(cutRunesAt(s, staleToolResultChars)+note, tm.ToolCallID)
 	}
 	return out
+}
+
+// providerSafe removes assistant messages that carry neither text nor tool
+// calls. Providers reject them ("Assistant message must have either content,
+// tool_calls, or function_call"), and an empty reply can enter history when a
+// model returns nothing. Every request passes through here.
+func providerSafe(msgs []openai.ChatCompletionMessageParamUnion) []openai.ChatCompletionMessageParamUnion {
+	out := make([]openai.ChatCompletionMessageParamUnion, 0, len(msgs))
+	for _, m := range msgs {
+		if isEmptyAssistant(m) {
+			continue
+		}
+		out = append(out, m)
+	}
+	return out
+}
+
+func isEmptyAssistant(m openai.ChatCompletionMessageParamUnion) bool {
+	a := m.OfAssistant
+	if a == nil {
+		return false
+	}
+	if len(a.ToolCalls) > 0 || len(a.Content.OfArrayOfContentParts) > 0 {
+		return false
+	}
+	return !a.Content.OfString.Valid() || strings.TrimSpace(a.Content.OfString.Value) == ""
 }

@@ -19,6 +19,7 @@ import (
 	"github.com/0xP4X/drogonclaw-go/internal/cloud"
 	"github.com/0xP4X/drogonclaw-go/internal/config"
 	"github.com/0xP4X/drogonclaw-go/internal/core"
+	"github.com/0xP4X/drogonclaw-go/internal/ctf"
 	"github.com/0xP4X/drogonclaw-go/internal/ghost"
 	"github.com/0xP4X/drogonclaw-go/internal/intel"
 	"github.com/0xP4X/drogonclaw-go/internal/memory"
@@ -106,6 +107,10 @@ type ToolRegistry struct {
 	// Cached tool definitions (computed once, reused on every LLM call)
 	cachedDefs []openai.ChatCompletionToolParam
 
+	// toolset selects the model-facing interface: "coder" (default) exposes a
+	// compact shell + file surface; "arsenal" exposes the full wrapper catalog.
+	toolset string
+
 	// Recent successful observations used by the evidence gate.
 	recentEvidence []toolEvidence
 
@@ -158,8 +163,10 @@ type toolEvidence struct {
 
 func NewToolRegistry(manifest *skills.Manifest, sb *sandbox.Docker, val *EvidenceValidator, loot *memory.LootDB, cfg *config.Manager, graph *memory.Graph, provider *Provider) *ToolRegistry {
 	var sc *scope.Scope
+	toolset := "coder"
 	if cfg != nil {
 		sc = scope.Parse(cfg.GetScope())
+		toolset = cfg.GetToolset()
 	}
 	r := &ToolRegistry{
 		manifest:       manifest,
@@ -172,6 +179,7 @@ func NewToolRegistry(manifest *skills.Manifest, sb *sandbox.Docker, val *Evidenc
 		provider:       provider,
 		oracle:         NewSuccessOracle(""),
 		scope:          sc,
+		toolset:        toolset,
 		builtins:       make(map[string]BuiltinFn),
 		recentCommands: make(map[string]recentCmd),
 		skillLearner:   NewSkillLearner("data"),
@@ -293,6 +301,7 @@ var (
 	reCVE          = regexp.MustCompile(`CVE-\d{4}-\d+`)
 	reErrorBracket = regexp.MustCompile(`(?i)\[[a-z0-9_ -]*error\]`)
 	reOpenPort     = regexp.MustCompile(`\d+/(open|filtered)`)
+	reNmapOpenPort = regexp.MustCompile(`(?m)^\d+/(?:tcp|udp)\s+open\b`)
 	reSubdomain    = regexp.MustCompile(`found [1-9]\d* subdomain`)
 )
 
@@ -310,7 +319,7 @@ func isErrorResult(s string) bool {
 	}
 	for _, marker := range []string{
 		"[blocked]", "[rejected]", "[hitl_suspended]", "[subagent failure",
-		"[skipped]",
+		"[skipped]", "[exit status]",
 	} {
 		if strings.Contains(low, marker) {
 			return true
@@ -355,6 +364,7 @@ var findingTools = map[string]bool{
 	"run_crash_triage":     true,
 	"run_asan":             true,
 	"run_gau":              true,
+	"ctf_triage":           true,
 	"binary_recon":         true,
 	"binary_gdb_run":       true,
 	"ad_dump_lsass":        true,
@@ -445,10 +455,20 @@ func extractFindings(name, out string) []string {
 	if m := reFlag.FindString(out); m != "" {
 		f = append(f, "flag:"+m)
 	}
-	// shell_execute is the operator's workhorse (local CTF, file inspection),
-	// but it is also model-authored command text. Only a flag pattern is
-	// trusted from it; prose keywords are not evidence.
+	// shell_execute is the operator's workhorse (local CTF, file inspection,
+	// and now the coder-mode primary interface). Mine only strong, structured
+	// signals from its output; generic prose is still not evidence.
 	if name == "shell_execute" {
+		if m := reCVE.FindString(out); m != "" {
+			f = append(f, "cve:"+m)
+		}
+		if reOpenPort.MatchString(out) || reNmapOpenPort.MatchString(out) {
+			f = append(f, "port:open")
+		}
+		low := strings.ToLower(out)
+		if exploitMarkersPresent(low) {
+			f = append(f, "exploit:confirmed")
+		}
 		return f
 	}
 	if !findingTools[name] {
@@ -461,7 +481,7 @@ func extractFindings(name, out string) []string {
 	switch {
 	case strings.Contains(low, "is vulnerable") || reParamVuln.MatchString(low):
 		f = append(f, "vuln:confirmed")
-	case reOpenPort.MatchString(out):
+	case reOpenPort.MatchString(out) || reNmapOpenPort.MatchString(out):
 		f = append(f, "port:open")
 	case exploitMarkersPresent(low):
 		f = append(f, "exploit:confirmed")
@@ -564,6 +584,9 @@ func (r *ToolRegistry) EvaluateTool(name, result string) (verified bool, status,
 		tr = r.classifyOutcome(name, result, nil)
 	}
 	if tr.FailureClass != "none" && tr.FailureClass != "" {
+		if reFlag.MatchString(tr.Stdout) {
+			return true, "verified", "flag present in output despite non-zero exit"
+		}
 		return false, "failed", fmt.Sprintf("execution failed (%s)", tr.FailureClass)
 	}
 	if findings, ok := tr.ParsedFacts["findings"].([]string); ok && len(findings) > 0 {
@@ -591,7 +614,7 @@ func (r *ToolRegistry) RecordVerifiedFinding() {
 	if !findingTools[tr.ToolName] && tr.ToolName != "shell_execute" {
 		return
 	}
-	if tr.FailureClass != "none" && tr.FailureClass != "" {
+	if tr.FailureClass != "none" && tr.FailureClass != "" && !reFlag.MatchString(tr.Stdout) {
 		return
 	}
 	if findings, ok := tr.ParsedFacts["findings"].([]string); !ok || len(findings) == 0 {
@@ -637,10 +660,176 @@ func (r *ToolRegistry) GetLearnedContext(target string) string {
 	return r.skillLearner.FormatForLLM(target)
 }
 
+// CoderMode reports whether the registry exposes the compact coding-agent
+// interface instead of the full curated wrapper catalog.
+func (r *ToolRegistry) CoderMode() bool { return r.toolset != "arsenal" }
+
+// SetToolset switches the model-facing interface at runtime and clears the
+// cached definitions so the next turn sees the new surface.
+func (r *ToolRegistry) SetToolset(mode string) {
+	switch strings.ToLower(strings.TrimSpace(mode)) {
+	case "arsenal", "full", "classic":
+		r.toolset = "arsenal"
+	default:
+		r.toolset = "coder"
+	}
+	r.cachedDefs = nil
+}
+
+// coderToolDefinitions returns the compact, coding-agent-style surface. The
+// model is expected to compose commands and author its own scripts/exploits
+// with shell_execute + the file tools instead of selecting from a catalog of
+// one-shot security wrappers.
+func coderToolDefinitions() []openai.ChatCompletionToolParam {
+	defs := []openai.ChatCompletionToolParam{
+		{Type: "function", Function: openai.FunctionDefinitionParam{
+			Name:        "shell_execute",
+			Description: openai.String("Run any shell command in the execution environment. This is your primary tool: chain commands, invoke security binaries (nmap, nuclei, sqlmap, gdb, afl, ...), compile code, and run tests. CWD persists between calls."),
+			Parameters: openai.FunctionParameters{"type": "object", "properties": map[string]interface{}{
+				"command": map[string]interface{}{"type": "string", "description": "The shell command to execute"},
+				"timeout": map[string]interface{}{"type": "integer", "description": "Timeout in seconds (default: 300, max: 900)"},
+			}, "required": []string{"command"}},
+		}},
+		{Type: "function", Function: openai.FunctionDefinitionParam{
+			Name:        "read_file",
+			Description: openai.String("Read a file from the execution environment. Use it to inspect source, configs, scan artifacts, and your own scripts before editing."),
+			Parameters: openai.FunctionParameters{"type": "object", "properties": map[string]interface{}{
+				"path":   map[string]interface{}{"type": "string", "description": "File path (relative to the current working directory or absolute)"},
+				"offset": map[string]interface{}{"type": "integer", "description": "Optional 1-based line number to start from"},
+				"limit":  map[string]interface{}{"type": "integer", "description": "Optional maximum number of lines to return"},
+			}, "required": []string{"path"}},
+		}},
+		{Type: "function", Function: openai.FunctionDefinitionParam{
+			Name:        "write_file",
+			Description: openai.String("Create or overwrite a file with exact content. Use it to author exploits, fuzz harnesses, tests, payload generators, and notes. Prefer this over heredocs for anything you will run or edit again."),
+			Parameters: openai.FunctionParameters{"type": "object", "properties": map[string]interface{}{
+				"path":    map[string]interface{}{"type": "string", "description": "Destination path"},
+				"content": map[string]interface{}{"type": "string", "description": "Complete file content"},
+			}, "required": []string{"path", "content"}},
+		}},
+		{Type: "function", Function: openai.FunctionDefinitionParam{
+			Name:        "edit_file",
+			Description: openai.String("Replace an exact string in a file. Read the file first, then make the smallest edit that changes behavior. Fails if old_string is missing or ambiguous."),
+			Parameters: openai.FunctionParameters{"type": "object", "properties": map[string]interface{}{
+				"path":        map[string]interface{}{"type": "string", "description": "File path"},
+				"old_string":  map[string]interface{}{"type": "string", "description": "Exact text to replace"},
+				"new_string":  map[string]interface{}{"type": "string", "description": "Replacement text"},
+				"replace_all": map[string]interface{}{"type": "boolean", "description": "Replace every occurrence (default: false, requires a unique match)"},
+			}, "required": []string{"path", "old_string", "new_string"}},
+		}},
+		{Type: "function", Function: openai.FunctionDefinitionParam{
+			Name:        "list_files",
+			Description: openai.String("List files and directories with metadata. Defaults to the current working directory."),
+			Parameters: openai.FunctionParameters{"type": "object", "properties": map[string]interface{}{
+				"path": map[string]interface{}{"type": "string", "description": "Directory path (default: current directory)"},
+			}},
+		}},
+		{Type: "function", Function: openai.FunctionDefinitionParam{
+			Name:        "glob_files",
+			Description: openai.String("Find files by name pattern, recursively. Example patterns: '*.go', 'pom.xml', '*exploit*'."),
+			Parameters: openai.FunctionParameters{"type": "object", "properties": map[string]interface{}{
+				"pattern": map[string]interface{}{"type": "string", "description": "Shell glob pattern matched against file names"},
+				"path":    map[string]interface{}{"type": "string", "description": "Directory to search (default: current directory)"},
+			}, "required": []string{"pattern"}},
+		}},
+		{Type: "function", Function: openai.FunctionDefinitionParam{
+			Name:        "search_text",
+			Description: openai.String("Recursively search file contents with grep. Use it to locate sinks, secrets, endpoints, and call sites in a codebase."),
+			Parameters: openai.FunctionParameters{"type": "object", "properties": map[string]interface{}{
+				"pattern": map[string]interface{}{"type": "string", "description": "Extended regular expression to search for"},
+				"path":    map[string]interface{}{"type": "string", "description": "File or directory to search (default: current directory)"},
+				"include": map[string]interface{}{"type": "string", "description": "Optional glob filter, e.g. '*.go' or '*.py'"},
+			}, "required": []string{"pattern"}},
+		}},
+		{Type: "function", Function: openai.FunctionDefinitionParam{
+			Name:        "ctf_triage",
+			Description: openai.String("Deterministic first pass over a local CTF artifact or directory: hashes files, classifies the challenge, verifies flag candidates, and inspects archives/binaries. Use this before manual spelunking on downloaded challenge files."),
+			Parameters: openai.FunctionParameters{"type": "object", "properties": map[string]interface{}{
+				"path":         map[string]interface{}{"type": "string", "description": "Local file or directory to triage (default: current directory)"},
+				"flag_pattern": map[string]interface{}{"type": "string", "description": "Optional custom flag regex"},
+			}},
+		}},
+		{Type: "function", Function: openai.FunctionDefinitionParam{
+			Name:        "catch_shell",
+			Description: openai.String("Start a TCP listener and catch an incoming reverse shell. Blocks until a connection arrives (max 2 minutes) and returns a session_id. Use only after the exploit proves code execution."),
+			Parameters: openai.FunctionParameters{"type": "object", "properties": map[string]interface{}{
+				"port": map[string]interface{}{"type": "integer", "description": "TCP port to listen on (e.g. 4444)"},
+			}, "required": []string{"port"}},
+		}},
+		{Type: "function", Function: openai.FunctionDefinitionParam{
+			Name:        "shell_session_exec",
+			Description: openai.String("Run a command inside a previously caught reverse shell and return its output. Use the session_id from catch_shell."),
+			Parameters: openai.FunctionParameters{"type": "object", "properties": map[string]interface{}{
+				"session_id": map[string]interface{}{"type": "string", "description": "Session ID returned by catch_shell"},
+				"command":    map[string]interface{}{"type": "string", "description": "Command to run in the session"},
+			}, "required": []string{"session_id", "command"}},
+		}},
+		{Type: "function", Function: openai.FunctionDefinitionParam{
+			Name:        "web_search",
+			Description: openai.String("Search the web for advisories, patch diffs, exploit writeups, documentation, and target research."),
+			Parameters: openai.FunctionParameters{"type": "object", "properties": map[string]interface{}{
+				"query":       map[string]interface{}{"type": "string", "description": "Search query"},
+				"num_results": map[string]interface{}{"type": "integer", "description": "Number of results (default 5)"},
+			}, "required": []string{"query"}},
+		}},
+		{Type: "function", Function: openai.FunctionDefinitionParam{
+			Name:        "fetch_url",
+			Description: openai.String("Fetch and read the full text of a URL — CVE pages, GitHub commits, patch diffs, writeups."),
+			Parameters: openai.FunctionParameters{"type": "object", "properties": map[string]interface{}{
+				"url": map[string]interface{}{"type": "string", "description": "URL to fetch"},
+			}, "required": []string{"url"}},
+		}},
+		{Type: "function", Function: openai.FunctionDefinitionParam{
+			Name:        "todo_write",
+			Description: openai.String("Maintain the session task list for multi-step work. Replaces the entire list on every call and keeps exactly one item in_progress."),
+			Parameters: openai.FunctionParameters{"type": "object", "properties": map[string]interface{}{
+				"todos": map[string]interface{}{
+					"type":        "array",
+					"description": "The updated todo list",
+					"items": map[string]interface{}{
+						"type": "object",
+						"properties": map[string]interface{}{
+							"content":     map[string]interface{}{"type": "string", "description": "Brief imperative description of the task"},
+							"status":      map[string]interface{}{"type": "string", "enum": []string{"pending", "in_progress", "completed"}, "description": "Task state"},
+							"active_form": map[string]interface{}{"type": "string", "description": "Present-continuous form shown while the task runs"},
+						},
+						"required": []string{"content", "status"},
+					},
+				},
+			}, "required": []string{"todos"}},
+		}},
+		{Type: "function", Function: openai.FunctionDefinitionParam{
+			Name:        "update_neural_memory",
+			Description: openai.String("Persist a verified target fact (asset, port, service, vulnerability, credential, flag) and its relationships to the intelligence graph."),
+			Parameters: openai.FunctionParameters{"type": "object", "properties": map[string]interface{}{
+				"id":           map[string]interface{}{"type": "string", "description": "Unique identifier for this finding"},
+				"label":        map[string]interface{}{"type": "string", "description": "One of: Target, Asset, Port, Service, Vulnerability, Credential, Flag"},
+				"data":         map[string]interface{}{"type": "string", "description": "JSON string of properties to store"},
+				"source_id":    map[string]interface{}{"type": "string", "description": "Optional source node id for a relationship"},
+				"target_id":    map[string]interface{}{"type": "string", "description": "Optional target node id for a relationship"},
+				"relationship": map[string]interface{}{"type": "string", "description": "Optional relationship name, e.g. HAS_PORT, RUNS_SERVICE, HAS_VULNERABILITY"},
+			}, "required": []string{"id", "label", "data"}},
+		}},
+		{Type: "function", Function: openai.FunctionDefinitionParam{
+			Name:        "ask_operator",
+			Description: openai.String("Ask the operator a question when a decision genuinely requires human authorization or out-of-band knowledge."),
+			Parameters: openai.FunctionParameters{"type": "object", "properties": map[string]interface{}{
+				"question": map[string]interface{}{"type": "string", "description": "The question for the operator"},
+			}, "required": []string{"question"}},
+		}},
+	}
+	return defs
+}
+
 // Definitions returns the OpenAI-format tool definitions for the LLM.
 func (r *ToolRegistry) Definitions() []openai.ChatCompletionToolParam {
 	// Return cached definitions if available
 	if r.cachedDefs != nil {
+		return r.cachedDefs
+	}
+
+	if r.CoderMode() {
+		r.cachedDefs = coderToolDefinitions()
 		return r.cachedDefs
 	}
 
@@ -651,36 +840,38 @@ func (r *ToolRegistry) Definitions() []openai.ChatCompletionToolParam {
 	defs = append(defs, zeroDayWrapperDefinitions()...)
 
 	// Skills from manifest
-	for _, skill := range r.manifest.Skills {
-		props := map[string]interface{}{}
-		required := []string{}
+	if r.manifest != nil {
+		for _, skill := range r.manifest.Skills {
+			props := map[string]interface{}{}
+			required := []string{}
 
-		for name, param := range skill.Parameters {
-			props[name] = map[string]string{
-				"type":        param.Type,
-				"description": param.Description,
+			for name, param := range skill.Parameters {
+				props[name] = map[string]string{
+					"type":        param.Type,
+					"description": param.Description,
+				}
+				if param.Required {
+					required = append(required, name)
+				}
 			}
-			if param.Required {
-				required = append(required, name)
+
+			schema := map[string]interface{}{
+				"type":       "object",
+				"properties": props,
 			}
-		}
+			if len(required) > 0 {
+				schema["required"] = required
+			}
 
-		schema := map[string]interface{}{
-			"type":       "object",
-			"properties": props,
+			defs = append(defs, openai.ChatCompletionToolParam{
+				Type: "function",
+				Function: openai.FunctionDefinitionParam{
+					Name:        skill.Name,
+					Description: openai.String(skill.Description),
+					Parameters:  openai.FunctionParameters(schema),
+				},
+			})
 		}
-		if len(required) > 0 {
-			schema["required"] = required
-		}
-
-		defs = append(defs, openai.ChatCompletionToolParam{
-			Type: "function",
-			Function: openai.FunctionDefinitionParam{
-				Name:        skill.Name,
-				Description: openai.String(skill.Description),
-				Parameters:  openai.FunctionParameters(schema),
-			},
-		})
 	}
 
 	// Built-in tools
@@ -693,7 +884,7 @@ func (r *ToolRegistry) Definitions() []openai.ChatCompletionToolParam {
 				"type": "object",
 				"properties": map[string]interface{}{
 					"command": map[string]interface{}{"type": "string", "description": "The shell command to execute"},
-					"timeout": map[string]interface{}{"type": "integer", "description": "Timeout in seconds (default: 60)"},
+					"timeout": map[string]interface{}{"type": "integer", "description": "Timeout in seconds (default: 300, max: 900)"},
 				},
 				"required": []string{"command"},
 			},
@@ -1294,6 +1485,11 @@ func (r *ToolRegistry) Execute(ctx context.Context, name string, argsJSON string
 	}
 	result, err := r.sandbox.Execute(ctx, cmd)
 	if err != nil {
+		if strings.TrimSpace(result) != "" {
+			display := fmt.Sprintf("%s\n[Exit Status] %v", result, err)
+			r.setExecutionResult(extractTarget(args), r.classifyOutcome(name, display, err))
+			return display
+		}
 		r.setExecutionResult(extractTarget(args), r.classifyOutcome(name, fmt.Sprintf("[%s Error] %v", r.executionModeLabel(), err), err))
 		return fmt.Sprintf("[%s Error] %v", r.executionModeLabel(), err)
 	}
@@ -1314,6 +1510,11 @@ func (r *ToolRegistry) gateToolExecution(name string, args map[string]any) strin
 		}
 	}
 	if name == "shell_execute" {
+		// In coder mode the shell is the primary interface: run the command the
+		// model chose instead of forcing it through a curated wrapper catalog.
+		if r.CoderMode() {
+			return ""
+		}
 		cmd, _ := args["command"].(string)
 		lower := strings.ToLower(cmd)
 		if strings.Contains(lower, "subfinder") {
@@ -1325,6 +1526,9 @@ func (r *ToolRegistry) gateToolExecution(name string, args map[string]any) strin
 		if !isActiveShellCommand(args) {
 			return ""
 		}
+	}
+	if name == "shell_session_exec" && r.CoderMode() {
+		return ""
 	}
 
 	policy := classifyToolPolicy(name)
@@ -1370,6 +1574,10 @@ func classifyToolPolicy(name string) toolPolicy {
 		name == "analyze_source_code" || name == "binary_gdb_run" || name == "run_sast" ||
 		name == "run_attack_plan" || name == "run_sliver" || name == "fetch_patch" ||
 		name == "run_crash_triage" || name == "run_gau":
+		return toolPolicyObserve
+	case name == "run_nmap" || name == "run_subfinder" || name == "run_httpx" ||
+		name == "run_nuclei" || name == "run_gobuster" || name == "run_ffuf" ||
+		name == "run_whatweb" || name == "run_nikto":
 		return toolPolicyObserve
 	case name == "download_loot" || name == "shell_session_exec" || name == "deploy_pivot" ||
 		name == "route_traffic" || name == "auto_privesc" || name == "establish_persistence" ||
@@ -1568,6 +1776,68 @@ func (r *ToolRegistry) executionModeLabel() string {
 	return "Sandbox"
 }
 
+func (r *ToolRegistry) challengeHostPath(path string) (string, error) {
+	if r.sandbox == nil {
+		abs, err := filepath.Abs(path)
+		if err != nil {
+			return "", err
+		}
+		return abs, nil
+	}
+	host := r.sandbox.HostPath(path)
+	if host == "" {
+		return "", fmt.Errorf("path %q is not inside the sandbox workspace; copy the artifact into the workspace or use native mode", path)
+	}
+	return host, nil
+}
+
+func formatCTFTriage(res ctf.Result) string {
+	var b strings.Builder
+	fmt.Fprintf(&b, "[CTF Triage] state=%s\n%s\n", res.State, res.Summary)
+	if len(res.Candidates) > 0 {
+		b.WriteString("\nVerified flag candidates:\n")
+		evidence := map[string]ctf.CandidateEvidence{}
+		for _, ev := range res.Evidence {
+			evidence[ev.Candidate] = ev
+		}
+		for _, c := range res.Candidates {
+			if ev, ok := evidence[c]; ok {
+				fmt.Fprintf(&b, "  - %s (source: %s, observation: %s)\n", c, ev.Source, ev.ObservationID)
+				continue
+			}
+			fmt.Fprintf(&b, "  - %s\n", c)
+		}
+	}
+	if len(res.Artifacts) > 0 {
+		fmt.Fprintf(&b, "\nArtifacts (%d total, showing up to 40):\n", len(res.Artifacts))
+		for i, a := range res.Artifacts {
+			if i >= 40 {
+				break
+			}
+			digest := a.SHA256
+			if len(digest) > 12 {
+				digest = digest[:12]
+			}
+			fmt.Fprintf(&b, "  - %s (%d bytes, sha256 %s)\n", a.Path, a.Size, digest)
+		}
+	}
+	if len(res.Observations) > 0 {
+		fmt.Fprintf(&b, "\nObservations (%d total, showing up to 30):\n", len(res.Observations))
+		for i, o := range res.Observations {
+			if i >= 30 {
+				break
+			}
+			status := "ok"
+			if o.Error != "" {
+				status = "error: " + o.Error
+			}
+			fmt.Fprintf(&b, "  - [%s] %s from %s (%d finding(s), %s)\n", o.Kind, o.ID, o.Source, o.Findings, status)
+		}
+	}
+	b.WriteString("\nNext: inspect the highest-signal artifact, then continue with file/strings/binwalk/forensics on that specific source.")
+	return b.String()
+}
+
 func (r *ToolRegistry) registerBuiltins() {
 	// Register all Phase 2 structured tool wrappers
 	r.registerToolWrappers()
@@ -1587,12 +1857,27 @@ func (r *ToolRegistry) registerBuiltins() {
 			return "[Hint] No need to echo waiting messages — the tool output is already returned. Proceed directly to the next reconnaissance or exploitation step."
 		}
 
-		if cached, ok := r.lookupRecentCommand(cmd); ok {
-			return "[Dedup] Same shell_execute call already ran within the last 60s. Reusing prior result:\n" + cached
+		// Coder mode re-runs the same test/exploit command legitimately after
+		// edits, so result dedup would serve stale output. Only the arsenal
+		// toolset (scanner-oriented) reuses results.
+		if !r.CoderMode() {
+			if cached, ok := r.lookupRecentCommand(cmd); ok {
+				return "[Dedup] Same shell_execute call already ran within the last 60s. Reusing prior result:\n" + cached
+			}
 		}
 
-		result, err := r.sandbox.Execute(ctx, cmd)
+		timeout := time.Duration(0)
+		if secs, ok := numericArg(args, "timeout"); ok && secs > 0 {
+			if secs > 900 {
+				secs = 900
+			}
+			timeout = time.Duration(secs) * time.Second
+		}
+		result, err := r.sandbox.ExecuteWithTimeout(ctx, cmd, timeout)
 		if err != nil {
+			if strings.TrimSpace(result) != "" {
+				return fmt.Sprintf("%s\n[Exit Status] %v — the output above is real; read it before changing approach.", result, err)
+			}
 			return fmt.Sprintf("[%s Error] %v", r.executionModeLabel(), err)
 		}
 		r.rememberCommand(cmd, result)
@@ -1601,6 +1886,181 @@ func (r *ToolRegistry) registerBuiltins() {
 
 	r.builtins["health_status"] = func(ctx context.Context, args map[string]any) string {
 		return r.systemDiagnostics(ctx)
+	}
+
+	r.builtins["read_file"] = func(ctx context.Context, args map[string]any) string {
+		path := coerceStringArg(args, "path")
+		if path == "" {
+			return "[Error] path is required"
+		}
+		if r.sandbox == nil {
+			return "[Sandbox Error] sandbox unavailable"
+		}
+		content, err := r.sandbox.ReadFile(ctx, path)
+		if err != nil {
+			return fmt.Sprintf("[Read Error] %v", err)
+		}
+		if offset, ok := numericArg(args, "offset"); ok && offset > 0 {
+			lines := strings.Split(content, "\n")
+			if int(offset) > len(lines) {
+				return fmt.Sprintf("(empty: offset %d is past end of file, %d lines)", offset, len(lines))
+			}
+			lines = lines[offset-1:]
+			if limit, ok := numericArg(args, "limit"); ok && limit > 0 && int(limit) < len(lines) {
+				lines = lines[:limit]
+			}
+			content = strings.Join(lines, "\n")
+		} else if limit, ok := numericArg(args, "limit"); ok && limit > 0 {
+			lines := strings.Split(content, "\n")
+			if int(limit) < len(lines) {
+				lines = lines[:limit]
+			}
+			content = strings.Join(lines, "\n")
+		}
+		if content == "" {
+			return "(empty file)"
+		}
+		if len(content) > 120000 {
+			content = cutRunesAt(content, 120000) + "\n…(truncated — use offset/limit for more)"
+		}
+		return content
+	}
+
+	r.builtins["write_file"] = func(ctx context.Context, args map[string]any) string {
+		path := coerceStringArg(args, "path")
+		content := rawStringArg(args, "content")
+		if path == "" {
+			return "[Error] path is required"
+		}
+		if r.sandbox == nil {
+			return "[Sandbox Error] sandbox unavailable"
+		}
+		if err := r.sandbox.WriteFile(ctx, path, content); err != nil {
+			return fmt.Sprintf("[Write Error] %v", err)
+		}
+		return fmt.Sprintf("[Written] %s (%d bytes)", path, len(content))
+	}
+
+	r.builtins["edit_file"] = func(ctx context.Context, args map[string]any) string {
+		path := coerceStringArg(args, "path")
+		oldStr := rawStringArg(args, "old_string")
+		newStr := rawStringArg(args, "new_string")
+		if path == "" || oldStr == "" {
+			return "[Error] path and old_string are required"
+		}
+		if r.sandbox == nil {
+			return "[Sandbox Error] sandbox unavailable"
+		}
+		content, err := r.sandbox.ReadFile(ctx, path)
+		if err != nil {
+			return fmt.Sprintf("[Edit Error] %v", err)
+		}
+		count := strings.Count(content, oldStr)
+		if count == 0 {
+			return "[Edit Error] old_string was not found in the file"
+		}
+		replaceAll, _ := args["replace_all"].(bool)
+		if count > 1 && !replaceAll {
+			return fmt.Sprintf("[Edit Error] old_string appears %d times; provide a unique match or set replace_all", count)
+		}
+		if replaceAll {
+			content = strings.ReplaceAll(content, oldStr, newStr)
+		} else {
+			content = strings.Replace(content, oldStr, newStr, 1)
+		}
+		if err := r.sandbox.WriteFile(ctx, path, content); err != nil {
+			return fmt.Sprintf("[Edit Error] %v", err)
+		}
+		return fmt.Sprintf("[Edited] %s (%d replacement(s))", path, count)
+	}
+
+	r.builtins["list_files"] = func(ctx context.Context, args map[string]any) string {
+		path := coerceStringArg(args, "path")
+		if path == "" {
+			path = "."
+		}
+		if r.sandbox == nil {
+			return "[Sandbox Error] sandbox unavailable"
+		}
+		out, err := r.sandbox.Execute(ctx, "ls -la -- "+shellutil.Quote(path))
+		if err != nil && strings.TrimSpace(out) == "" {
+			return fmt.Sprintf("[List Error] %v", err)
+		}
+		return out
+	}
+
+	r.builtins["glob_files"] = func(ctx context.Context, args map[string]any) string {
+		pattern := coerceStringArg(args, "pattern")
+		path := coerceStringArg(args, "path")
+		if pattern == "" {
+			return "[Error] pattern is required"
+		}
+		if path == "" {
+			path = "."
+		}
+		if r.sandbox == nil {
+			return "[Sandbox Error] sandbox unavailable"
+		}
+		cmd := fmt.Sprintf("find %s -type f -name %s 2>/dev/null | head -n 200", shellutil.Quote(path), shellutil.Quote(pattern))
+		out, err := r.sandbox.Execute(ctx, cmd)
+		if strings.TrimSpace(out) == "" {
+			if err != nil {
+				return "(no matches)"
+			}
+			return "(no matches)"
+		}
+		return out
+	}
+
+	r.builtins["search_text"] = func(ctx context.Context, args map[string]any) string {
+		pattern := coerceStringArg(args, "pattern")
+		path := coerceStringArg(args, "path")
+		include := coerceStringArg(args, "include")
+		if pattern == "" {
+			return "[Error] pattern is required"
+		}
+		if path == "" {
+			path = "."
+		}
+		if r.sandbox == nil {
+			return "[Sandbox Error] sandbox unavailable"
+		}
+		cmd := fmt.Sprintf("grep -rInE --exclude-dir=.git --exclude-dir=node_modules --exclude-dir=vendor")
+		if include != "" {
+			cmd += " --include=" + shellutil.Quote(include)
+		}
+		cmd += " " + shellutil.Quote(pattern) + " " + shellutil.Quote(path) + " | head -n 200"
+		out, err := r.sandbox.Execute(ctx, cmd)
+		if strings.TrimSpace(out) == "" {
+			if err != nil {
+				return "(no matches)"
+			}
+			return "(no matches)"
+		}
+		return out
+	}
+
+	r.builtins["ctf_triage"] = func(ctx context.Context, args map[string]any) string {
+		path := coerceStringArg(args, "path")
+		if path == "" {
+			path = "."
+		}
+		hostPath, err := r.challengeHostPath(path)
+		if err != nil {
+			return "[CTF Triage Error] " + err.Error()
+		}
+		result, err := ctf.RunLocalTriage(ctx, ctf.LocalTask{
+			Path:        hostPath,
+			FlagPattern: coerceStringArg(args, "flag_pattern"),
+		})
+		if err != nil {
+			return fmt.Sprintf("[CTF Triage Error] %v", err)
+		}
+		out := formatCTFTriage(result)
+		if r.sandbox != nil && !r.sandbox.IsNativeMode() {
+			out = strings.ReplaceAll(out, hostPath, path)
+		}
+		return out
 	}
 
 	r.builtins["python_execute"] = func(ctx context.Context, args map[string]any) string {
@@ -3592,6 +4052,30 @@ func coerceStringArg(args map[string]any, key string) string {
 	default:
 		return strings.TrimSpace(fmt.Sprint(v))
 	}
+}
+
+func rawStringArg(args map[string]any, key string) string {
+	v, ok := args[key]
+	if !ok || v == nil {
+		return ""
+	}
+	s, _ := v.(string)
+	return s
+}
+
+func numericArg(args map[string]any, key string) (int, bool) {
+	switch v := args[key].(type) {
+	case float64:
+		return int(v), true
+	case int:
+		return v, true
+	case string:
+		var n int
+		if _, err := fmt.Sscanf(strings.TrimSpace(v), "%d", &n); err == nil {
+			return n, true
+		}
+	}
+	return 0, false
 }
 
 func coerceDataToString(v any) string {

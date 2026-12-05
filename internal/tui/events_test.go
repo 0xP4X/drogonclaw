@@ -1,6 +1,7 @@
 package tui
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/0xP4X/drogonclaw-go/internal/agent"
@@ -16,36 +17,36 @@ func TestDetectFindings(t *testing.T) {
 	}{
 		{
 			name:      "SQL injection vulnerability",
-			output:    "[+] Vulnerability found: SQL injection in parameter 'id'",
-			tool:      "sqlmap",
+			output:    "Parameter 'id' is vulnerable to SQL injection (boolean-based blind)",
+			tool:      "run_sqlmap",
 			wantType:  "vulnerability",
 			wantCount: 1,
 		},
 		{
 			name:      "XSS vulnerability",
-			output:    "Cross-site scripting vulnerability detected in search field",
-			tool:      "nuclei",
+			output:    "Parameter 'q' is vulnerable to cross-site scripting in the search field",
+			tool:      "run_nuclei",
 			wantType:  "vulnerability",
 			wantCount: 1,
 		},
 		{
 			name:      "CVE reference",
 			output:    "Target is vulnerable to CVE-2024-1234",
-			tool:      "nmap",
+			tool:      "run_nmap",
 			wantType:  "vulnerability",
 			wantCount: 1,
 		},
 		{
 			name:      "Password credential",
 			output:    "Found credential: password=admin123",
-			tool:      "hydra",
+			tool:      "run_hydra",
 			wantType:  "credential",
 			wantCount: 1,
 		},
 		{
 			name:      "API key credential",
 			output:    "api_key: sk-1234567890abcdef",
-			tool:      "nuclei",
+			tool:      "run_nuclei",
 			wantType:  "credential",
 			wantCount: 1,
 		},
@@ -65,15 +66,15 @@ func TestDetectFindings(t *testing.T) {
 		},
 		{
 			name:      "Open port info",
-			output:    "port 22 open",
-			tool:      "nmap",
+			output:    "22/tcp open ssh",
+			tool:      "run_nmap",
 			wantType:  "info",
 			wantCount: 1,
 		},
 		{
 			name:      "No findings",
 			output:    "Scan completed successfully with no issues found",
-			tool:      "nmap",
+			tool:      "run_nmap",
 			wantType:  "",
 			wantCount: 0,
 		},
@@ -82,7 +83,7 @@ func TestDetectFindings(t *testing.T) {
 			output:    "vulnerability detected: XSS\npassword=test123\nflag{found}",
 			tool:      "multi",
 			wantType:  "multiple",
-			wantCount: 3,
+			wantCount: 2,
 		},
 	}
 
@@ -100,6 +101,31 @@ func TestDetectFindings(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestDetectFindingsCountsEveryDistinctItem(t *testing.T) {
+	out := "CVE-2024-1111 affects /a\nCVE-2024-2222 affects /b\nCVE-2024-1111 repeated\n22/tcp open ssh\n80/tcp open http"
+	findings := detectFindings(out, "run_nuclei")
+	vulns, ports := 0, 0
+	for _, f := range findings {
+		switch {
+		case f.Type == "vulnerability":
+			vulns++
+		case f.Type == "info" && strings.Contains(f.Description, "open port"):
+			ports++
+		}
+	}
+	if vulns != 2 {
+		t.Fatalf("two distinct CVEs must give two findings, got %d: %+v", vulns, findings)
+	}
+	if ports != 1 {
+		t.Fatalf("open ports must group into one finding, got %d", ports)
+	}
+	for _, f := range findings {
+		if strings.Contains(f.Description, "repeated") {
+			t.Fatalf("evidence line must be the proving line, got %q", f.Description)
+		}
 	}
 }
 

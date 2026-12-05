@@ -7,7 +7,9 @@ import (
 	"fmt"
 	"net"
 	"net/url"
+	"os"
 	"regexp"
+	"strconv"
 	"strings"
 	"time"
 
@@ -25,6 +27,9 @@ type Provider struct {
 	model        string
 	fastModel    string
 	fastExplicit bool
+	provider     string
+	baseURL      string
+	apiKey       string
 	onUsage      func(model string, prompt, completion int64)
 }
 
@@ -90,11 +95,14 @@ func NewProvider(cfg *config.Manager) *Provider {
 		model:        primary,
 		fastModel:    fast,
 		fastExplicit: fast != "" && fast != primary,
+		provider:     cfg.GetProvider(),
+		baseURL:      cfg.GetBaseURL(),
+		apiKey:       cfg.GetAPIKey(),
 	}
 
 	opts := []option.RequestOption{
-		option.WithAPIKey(cfg.GetAPIKey()),
-		option.WithBaseURL(cfg.GetBaseURL()),
+		option.WithAPIKey(p.apiKey),
+		option.WithBaseURL(p.baseURL),
 	}
 
 	// OpenRouter requires these headers for ranking/analytics
@@ -103,6 +111,9 @@ func NewProvider(cfg *config.Manager) *Provider {
 			option.WithHeader("HTTP-Referer", "https://drogonclaw.xyz"),
 			option.WithHeader("X-Title", "DrogonClaw"),
 		)
+	}
+	if cfg.GetProvider() == "anthropic" {
+		opts = append(opts, option.WithHeader("anthropic-version", "2023-06-01"))
 	}
 
 	client := openai.NewClient(opts...)
@@ -139,6 +150,9 @@ func (p *Provider) SetModel(model string) {
 // ListModels fetches available model IDs from the provider's /models endpoint.
 // Falls back to a local static list when the endpoint is unavailable.
 func (p *Provider) ListModels(ctx context.Context) ([]string, error) {
+	if p.provider == "anthropic" {
+		return config.AnthropicModels(p.baseURL, p.apiKey)
+	}
 	cctx, cancel := context.WithTimeout(ctx, 12*time.Second)
 	defer cancel()
 	page, err := p.client.Models.List(cctx)
@@ -169,6 +183,8 @@ type CompletionResponse struct {
 	ToolCalls []openai.ChatCompletionMessageToolCall
 	// Reasoning carries model thinking text when the provider exposes it.
 	Reasoning string
+	// FinishReason is the provider's stop reason ("stop", "length", ...).
+	FinishReason string
 }
 
 // Complete sends messages to the LLM and returns the response.
@@ -190,12 +206,51 @@ func (p *Provider) HasFast() bool {
 	return p.fastModel != "" && p.fastModel != p.model
 }
 
+// maxContinuations bounds how many times a reply cut off at the output limit
+// is continued. A report that still does not finish after this many rounds is
+// returned as it is, so the operator sees what was produced.
+const maxContinuations = 3
+
+// complete returns a full reply. A text reply that stops at the provider's
+// output limit (finish_reason "length") is continued, so long reports are not
+// cut mid-sentence. Tool-call replies are never continued.
 func (p *Provider) complete(ctx context.Context, model string, messages []openai.ChatCompletionMessageParamUnion, tools []openai.ChatCompletionToolParam) (*CompletionResponse, error) {
+	resp, err := p.completeOnce(ctx, model, messages, tools)
+	if err != nil {
+		return nil, err
+	}
+	for round := 0; round < maxContinuations && resp.FinishReason == "length" && len(resp.ToolCalls) == 0; round++ {
+		next := make([]openai.ChatCompletionMessageParamUnion, 0, len(messages)+2)
+		next = append(next, messages...)
+		next = append(next, resp.Message.ToParam(), openai.UserMessage("Continue exactly where you stopped. Do not repeat anything already written."))
+		more, err := p.completeOnce(ctx, model, next, nil)
+		if err != nil {
+			break
+		}
+		resp.Message.Content += more.Message.Content
+		resp.FinishReason = more.FinishReason
+	}
+	return resp, nil
+}
+
+// maxOutputTokens is the per-reply output budget sent to the provider. Without
+// it, providers apply small defaults that cut long reports short.
+func maxOutputTokens() int64 {
+	if v := strings.TrimSpace(os.Getenv("DROGONCLAW_MAX_OUTPUT_TOKENS")); v != "" {
+		if n, err := strconv.ParseInt(v, 10, 64); err == nil && n > 0 {
+			return n
+		}
+	}
+	return 16384
+}
+
+func (p *Provider) completeOnce(ctx context.Context, model string, messages []openai.ChatCompletionMessageParamUnion, tools []openai.ChatCompletionToolParam) (*CompletionResponse, error) {
 	var lastErr error
 	for attempt := 0; attempt < 3; attempt++ {
 		params := openai.ChatCompletionNewParams{
-			Model:    model,
-			Messages: messages,
+			Model:     model,
+			Messages:  providerSafe(messages),
+			MaxTokens: openai.Int(maxOutputTokens()),
 		}
 		if len(tools) > 0 {
 			params.Tools = tools
@@ -224,9 +279,10 @@ func (p *Provider) complete(ctx context.Context, model string, messages []openai
 				p.recordUsage(model, resp.Usage.PromptTokens, resp.Usage.CompletionTokens)
 			}
 			return &CompletionResponse{
-				Message:   choice.Message,
-				ToolCalls: choice.Message.ToolCalls,
-				Reasoning: reasoning,
+				Message:      choice.Message,
+				ToolCalls:    choice.Message.ToolCalls,
+				Reasoning:    reasoning,
+				FinishReason: string(choice.FinishReason),
 			}, nil
 		}
 
@@ -262,7 +318,7 @@ func (p *Provider) StreamFinal(ctx context.Context, messages []openai.ChatComple
 	for attempt := 0; attempt < 3; attempt++ {
 		stream := p.client.Chat.Completions.NewStreaming(ctx, openai.ChatCompletionNewParams{
 			Model:    p.model,
-			Messages: messages,
+			Messages: providerSafe(messages),
 		})
 
 		var sb strings.Builder

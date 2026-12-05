@@ -2,6 +2,7 @@ package tui
 
 import (
 	"fmt"
+	"github.com/0xP4X/drogonclaw-go/internal/agent"
 	"strings"
 	"time"
 
@@ -65,7 +66,7 @@ func (m Model) renderToolDetailPanel(width int) string {
 	// Tool name
 	sb.WriteString(fmt.Sprintf("%s %s\n",
 		ToolDetailLabelStyle.Render("Tool:"),
-		ToolDetailValueStyle.Render(detail.Tool)))
+		ToolDetailValueStyle.Render(agent.ToolLabel(detail.Tool))))
 
 	// Status
 	status := "✓ SUCCESS"

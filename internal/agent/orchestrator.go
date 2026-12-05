@@ -52,6 +52,7 @@ type Event struct {
 	Type      EventType
 	Tool      string
 	Args      string
+	Detail    string
 	Result    string
 	Content   string
 	Plan      *core.MissionPlan
@@ -913,7 +914,15 @@ func (o *Orchestrator) Execute(ctx context.Context, userMsg string, events chan<
 	ctfPersistenceNudges := 0
 	compactor := NewAutoCompactor(o.provider, o.graph)
 
+	budgetWarned := false
 	for i := 0; i < maxIter; i++ {
+		if !budgetWarned && maxIter >= 5 && i >= budgetWarnAt(maxIter) {
+			budgetWarned = true
+			warning := budgetWarningMessage(i, maxIter)
+			messages = append(messages, openai.UserMessage(warning))
+			o.history = append(o.history, openai.UserMessage(warning))
+			o.retainHistory()
+		}
 		// Auto-Compact context if history exceeds threshold
 		if compactor.ShouldCompact(elideStaleToolResults(messages)) {
 			compacted, _, compErr := compactor.Compact(ctx, messages)
@@ -1144,7 +1153,7 @@ func (o *Orchestrator) Execute(ctx context.Context, userMsg string, events chan<
 					Args:    prettyArgs,
 					Content: est.Round(time.Minute).String(),
 				}
-				events <- Event{Type: EvStatus, Content: fmt.Sprintf("Awaiting operator acceptance to run %s (est. %s)...", tc.Function.Name, est.Round(time.Minute))}
+				events <- Event{Type: EvStatus, Content: fmt.Sprintf("Awaiting operator acceptance to run %s (est. %s)...", ToolLabel(tc.Function.Name), est.Round(time.Minute))}
 				core.GlobalHitL.RequestApprovalWithDetail(core.ApprovalDuration, est.Round(time.Minute).String())
 				if err := core.GlobalHitL.Wait(ctx); err != nil {
 					if o.actions != nil {
@@ -1169,7 +1178,7 @@ func (o *Orchestrator) Execute(ctx context.Context, userMsg string, events chan<
 				}
 			}
 
-			events <- Event{Type: EvToolStart, Tool: tc.Function.Name, Args: prettyArgs}
+			events <- Event{Type: EvToolStart, Tool: tc.Function.Name, Args: prettyArgs, Detail: ToolDetail(tc.Function.Arguments)}
 			if o.actions != nil {
 				o.actions.ToolStarted(tc.Function.Name, prettyArgs)
 			}
@@ -1272,8 +1281,8 @@ func (o *Orchestrator) Execute(ctx context.Context, userMsg string, events chan<
 
 			events <- Event{Type: EvToolDone, Tool: tc.Function.Name, Result: displayResult}
 			sanitizedResult := capToolOutput(sanitizeToolOutput(llmResult), modelToolOutputLimit)
-			messages = append(messages, openai.ToolMessage(tc.ID, sanitizedResult))
-			o.history = append(o.history, openai.ToolMessage(tc.ID, sanitizedResult))
+			messages = append(messages, toolResultMessage(tc.ID, sanitizedResult))
+			o.history = append(o.history, toolResultMessage(tc.ID, sanitizedResult))
 			o.retainHistory()
 
 			if simpleQuery && (tc.Function.Name == "shell_execute" || tc.Function.Name == "nmap") {
@@ -1331,12 +1340,7 @@ func (o *Orchestrator) Execute(ctx context.Context, userMsg string, events chan<
 		o.fastPhaseNext = fastRound && !o.inCoderMode()
 	}
 
-	err = fmt.Errorf("agent hit max iteration limit (%d) — possible infinite loop", maxIter)
-	if o.actions != nil {
-		o.actions.Finish("failed", err.Error())
-	}
-	events <- Event{Type: EvError, Content: err.Error()}
-	return err
+	return o.finalizeBudget(ctx, messages, maxIter, events)
 }
 
 // ExecuteChat runs a lightweight no-tools completion for conversational messages.
@@ -1362,6 +1366,10 @@ func (o *Orchestrator) ExecuteChat(ctx context.Context, userMsg string, events c
 		return err
 	}
 
+	if strings.TrimSpace(finalContent) == "" {
+		events <- Event{Type: EvError, Content: "The model returned an empty reply. Try again, or pick another model with /models."}
+		return nil
+	}
 	events <- Event{Type: EvDone, Content: finalContent}
 	o.history = append(o.history,
 		openai.UserMessage(userMsg),

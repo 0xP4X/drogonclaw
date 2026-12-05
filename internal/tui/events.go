@@ -9,7 +9,6 @@ import (
 	"github.com/0xP4X/drogonclaw-go/internal/agent"
 	"github.com/charmbracelet/bubbles/textarea"
 	tea "github.com/charmbracelet/bubbletea"
-	"github.com/charmbracelet/lipgloss"
 )
 
 type WelcomeBannerMsg struct {
@@ -73,9 +72,9 @@ func (m *Model) handleAgentEvent(ev agent.Event) []tea.Cmd {
 		}
 		m.pendingApprovalTool = ev.Tool
 		m.pendingApprovalEst = est
-		m.appendLine(WarningStyle.Render(fmt.Sprintf("  ⏺ Approval needed: %s may take ~%s. Type y/n or press Enter to run.", ev.Tool, est)))
+		m.appendLine(WarningStyle.Render(fmt.Sprintf("  ⏺ Approval needed: %s may take ~%s. Type y/n or press Enter to run.", agent.ToolLabel(ev.Tool), est)))
 		m.phase = "waiting"
-		m.phaseDetail = fmt.Sprintf("approval: %s", ev.Tool)
+		m.phaseDetail = fmt.Sprintf("approval: %s", agent.ToolLabel(ev.Tool))
 
 	case agent.EvToolStart:
 		m.flushThinking()
@@ -90,12 +89,12 @@ func (m *Model) handleAgentEvent(ev agent.Event) []tea.Cmd {
 		m.activeToolName = ev.Tool
 		m.lastTool = ev.Tool
 		m.phase = "executing"
-		m.phaseDetail = ev.Tool
+		m.phaseDetail = agent.ToolLabel(ev.Tool)
 		m.toolStartTime = time.Now()
 		m.stepCount++
 
 		// Track recent tools for sidebar display (keep last 10)
-		m.recentTools = append([]string{ev.Tool}, m.recentTools...)
+		m.recentTools = append([]string{agent.ToolLabel(ev.Tool)}, m.recentTools...)
 		if len(m.recentTools) > 10 {
 			m.recentTools = m.recentTools[:10]
 		}
@@ -111,14 +110,15 @@ func (m *Model) handleAgentEvent(ev agent.Event) []tea.Cmd {
 		}
 
 		// Compact: single start row without args in transcript
-		m.appendLine(ToolStartStyle.Render(glyphBullet + " " + ev.Tool))
+		m.activeToolArg = ev.Detail
+		m.appendLine(m.toolRow(m.theme.Accent, agent.ToolLabel(ev.Tool), ev.Detail, "", false))
 		m.activeToolLine = len(m.lines) - 1
 
 	case agent.EvToolDone:
 		m.activeToolName = ""
 		m.lastToolResult = ev.Result // Store full raw output for detail view
 		m.phase = "verifying"
-		m.phaseDetail = ev.Tool
+		m.phaseDetail = agent.ToolLabel(ev.Tool)
 		elapsed := time.Since(m.toolStartTime)
 		m.toolCount++ // track total tool executions
 
@@ -156,14 +156,13 @@ func (m *Model) handleAgentEvent(ev agent.Event) []tea.Cmd {
 
 		// Replace start row with compact completion row
 		completionLine := ""
-		dur := elapsed.Round(10 * time.Millisecond).String()
-		bullet, mark := m.theme.Success, glyphDone
+		meta := elapsed.Round(10 * time.Millisecond).String()
+		bullet := m.theme.Success
 		if isError {
-			bullet, mark = m.theme.Error, glyphFail
+			bullet = m.theme.Error
+			meta = "failed · " + meta
 		}
-		completionLine = lipgloss.NewStyle().Foreground(bullet).Render(glyphBullet) + " " +
-			lipgloss.NewStyle().Foreground(m.theme.Text).Bold(true).Render(ev.Tool) +
-			HintDescStyle.Render("  "+mark+" "+dur)
+		completionLine = m.toolRow(bullet, agent.ToolLabel(ev.Tool), m.activeToolArg, meta, isError)
 		if m.activeToolLine >= 0 && m.activeToolLine < len(m.lines) {
 			m.lines[m.activeToolLine] = completionLine
 		} else {
@@ -214,43 +213,8 @@ func (m *Model) handleAgentEvent(ev agent.Event) []tea.Cmd {
 			}
 		}
 
-		// Inline findings as evidence-first rows (compact)
 		if len(newFindings) > 0 {
-			for _, f := range newFindings {
-				// f is "[TYPE] description (source: tool)"
-				display, source := splitFinding(f)
-				evidence := display
-				if idx := strings.Index(display, "] "); idx >= 0 {
-					evidence = strings.TrimSpace(display[idx+2:])
-				}
-				if evidence == "" {
-					evidence = display
-				}
-				low := strings.ToLower(f)
-				var badge string
-				// Classify by finding type prefix ("[TYPE] ...") rather than
-				// substring matching, which false-positives on tool names that
-				// happen to contain "rce" (e.g. "run_sqlmap" → "source" → "rce").
-				switch {
-				case strings.HasPrefix(low, "[flag]"):
-					badge = StatusOnStyle.Render("🚩 FLAG")
-				case strings.HasPrefix(low, "[vulnerability]"):
-					badge = StatusAlertStyle.Render("⚡ VULN")
-				case strings.HasPrefix(low, "[credential]"):
-					badge = WarningStyle.Render("🔑 CRED")
-				case strings.Contains(low, "flag{") || strings.Contains(low, "ctf{"):
-					badge = StatusOnStyle.Render("🚩 FLAG")
-				case strings.Contains(low, "cve-"):
-					badge = StatusAlertStyle.Render("⚡ VULN")
-				default:
-					badge = InfoStyle.Render("🔍 INFO")
-				}
-				srcHint := ""
-				if source != "" {
-					srcHint = HintDescStyle.Render(fmt.Sprintf(" ← %s", source))
-				}
-				m.appendLine(toolOutputPrefix(false) + fmt.Sprintf("%s %s%s", badge, truncate(evidence, 96), srcHint))
-			}
+			m.appendLine(toolOutputPrefix(false) + m.findingSummary(newFindings))
 		}
 
 		m.activeToolLine = -1
@@ -533,137 +497,65 @@ type Finding struct {
 	Source      string
 }
 
-// Finding patterns — tightened to avoid false positives from incidental words
-// like "No Results" / "Exploits: No Results" or agent narrative "further
-// exploitation required". Only real scanner findings should count.
-var (
-	// Vulnerability patterns — require a concrete signal, not bare "exploit"
-	vulnPatterns = []*regexp.Regexp{
-		regexp.MustCompile(`(?i)(sql\s*injection|xss|cross.site|csrf|ssrf|xxe|lfi|rfi)`),
-		regexp.MustCompile(`(?i)(vulnerability|cve-\d{4}-\d+)`),
-		regexp.MustCompile(`(?i)(critical|high|medium|low)\s*(severity|risk|vulnerability)`),
-		// bare "exploit" only when it appears as a finding header or with evidence, not in prose
-		regexp.MustCompile(`(?i)\[(?:vuln|exploit|finding)\][^\n]*exploit`),
-		regexp.MustCompile(`(?i)exploitable\s+(?:vulnerability|endpoint|parameter|service)`),
-	}
+// credPatterns find credentials in output lines. A credential line is shown
+// redacted, and only a few per tool call are kept.
+var credPatterns = []*regexp.Regexp{
+	regexp.MustCompile(`(?i)(password|passwd|pwd)\s*[:=]\s*\S+`),
+	regexp.MustCompile(`(?i)(api[_-]?key|apikey)\s*[:=]\s*\S+`),
+	regexp.MustCompile(`(?i)(token|secret)\s*[:=]\s*\S+`),
+	regexp.MustCompile(`(?i)(admin|root)\s*[:=]\s*\S+`),
+	regexp.MustCompile(`(?i)(credential|login)\s*(found|discovered|extracted)`),
+}
 
-	// Credential patterns
-	credPatterns = []*regexp.Regexp{
-		regexp.MustCompile(`(?i)(password|passwd|pwd)\s*[:=]\s*\S+`),
-		regexp.MustCompile(`(?i)(api[_-]?key|apikey)\s*[:=]\s*\S+`),
-		regexp.MustCompile(`(?i)(token|secret)\s*[:=]\s*\S+`),
-		regexp.MustCompile(`(?i)(admin|root)\s*[:=]\s*\S+`),
-		regexp.MustCompile(`(?i)(credential|login)\s*(found|discovered|extracted)`),
-	}
+const maxCredentialFindings = 5
 
-	// Flag patterns
-	flagPatterns = []*regexp.Regexp{
-		regexp.MustCompile(`(?i)(flag|ctf|htb|picoctf)\{[^\}]+\}`),
-		regexp.MustCompile(`(?i)flag\s*[:=]\s*\S+`),
-	}
-
-	// Info patterns
-	infoPatterns = []*regexp.Regexp{
-		regexp.MustCompile(`(?i)(port|service|version)\s+\d+`),
-		regexp.MustCompile(`(?i)(open|closed|filtered)\s+port`),
-		regexp.MustCompile(`(?i)(host|target)\s+(up|down|reachable)`),
-	}
-)
-
-// detectFindings detects findings in tool output. At most one finding per
-// category is emitted so overlapping patterns (e.g. "SQL injection vulnerability")
-// do not produce duplicate counts. Description is the full matching line (not
-// just the keyword) so /findings can show real detail.
+// detectFindings lists the findings in one tool result. Vulnerabilities, flags,
+// open ports and recon come from the agent's evidence rules, so the transcript
+// and the agent agree. Each distinct item appears once, with the output line
+// that proves it.
 func detectFindings(output, tool string) []Finding {
 	var findings []Finding
-
-	extractLine := func(output, match string) string {
-		for _, line := range strings.Split(output, "\n") {
-			if strings.Contains(strings.ToLower(line), strings.ToLower(match)) {
-				trimmed := strings.TrimSpace(line)
-				if len(trimmed) > 180 {
-					trimmed = trimmed[:180] + "…"
-				}
-				if trimmed != "" {
-					return trimmed
-				}
-			}
-		}
-		return strings.TrimSpace(match)
+	for _, f := range agent.DetectFindings(tool, output) {
+		findings = append(findings, Finding{Type: findingTypeFor(f.Kind), Description: f.Evidence, Source: tool})
 	}
+	return append(findings, credentialFindings(output, tool)...)
+}
 
-	isNoResultsNoise := func(line string) bool {
-		low := strings.ToLower(line)
-		// e.g. "Exploits: No Results" or agent narrative, not a real finding
-		for _, phrase := range []string{
-			"no results", "0 results", "no exploits", "no vulnerabilities", "0 vulnerabilities",
-			"no vulnerability", "not vulnerable", "no findings", "0 findings", "no issues",
-			"no issues found", "no critical", "no high", "clean scan", "nothing found",
-		} {
-			if strings.Contains(low, phrase) {
-				return true
-			}
-		}
-		return false
+func findingTypeFor(kind string) string {
+	switch kind {
+	case "flag":
+		return "flag"
+	case "cve", "vuln", "exploit":
+		return "vulnerability"
+	default:
+		return "info"
 	}
+}
 
-	// Vulnerability
-	for _, pattern := range vulnPatterns {
-		if matches := pattern.FindStringSubmatch(output); matches != nil {
-			line := extractLine(output, matches[0])
-			if isNoResultsNoise(line) {
+func credentialFindings(output, tool string) []Finding {
+	var out []Finding
+	seen := map[string]bool{}
+	for _, line := range strings.Split(output, "\n") {
+		if len(out) >= maxCredentialFindings {
+			break
+		}
+		trimmed := strings.TrimSpace(line)
+		if trimmed == "" {
+			continue
+		}
+		for _, p := range credPatterns {
+			if !p.MatchString(trimmed) {
 				continue
 			}
-			findings = append(findings, Finding{
-				Type:        "vulnerability",
-				Description: line,
-				Source:      tool,
-			})
+			desc := redactCredential(trimmed)
+			if !seen[desc] {
+				seen[desc] = true
+				out = append(out, Finding{Type: "credential", Description: desc, Source: tool})
+			}
 			break
 		}
 	}
-
-	// Credential
-	for _, pattern := range credPatterns {
-		if matches := pattern.FindStringSubmatch(output); matches != nil {
-			line := extractLine(output, matches[0])
-			desc := redactCredential(line)
-			findings = append(findings, Finding{
-				Type:        "credential",
-				Description: desc,
-				Source:      tool,
-			})
-			break
-		}
-	}
-
-	// Flag
-	for _, pattern := range flagPatterns {
-		if matches := pattern.FindStringSubmatch(output); matches != nil {
-			line := extractLine(output, matches[0])
-			findings = append(findings, Finding{
-				Type:        "flag",
-				Description: line,
-				Source:      tool,
-			})
-			break
-		}
-	}
-
-	// Info
-	for _, pattern := range infoPatterns {
-		if matches := pattern.FindStringSubmatch(output); matches != nil {
-			line := extractLine(output, matches[0])
-			findings = append(findings, Finding{
-				Type:        "info",
-				Description: line,
-				Source:      tool,
-			})
-			break
-		}
-	}
-
-	return findings
+	return out
 }
 
 var credRedactRE = regexp.MustCompile(`(?i)(password|passwd|pwd|api[_-]?key|apikey|token|secret)\s*[:=]\s*(\S+)`)

@@ -204,51 +204,51 @@ For detailed architecture documentation, see [ARCHITECTURE.md](ARCHITECTURE.md).
 
 ### Slash Commands
 
-All commands are listed the same way `/help` renders them — one registry, zero drift.
+Every command below is registered in `internal/tui/commands.go` and appears in `/help`.
 
-**Operations — Active Tasks**
+**Tasks**
 | Command | Description |
 | --- | --- |
-| `/workflow <name>` (`/mode` alias) | Select attack workflow (recon/exploit/ctf/web/api/mail) |
-| `/analyze <target>` | Classify target and suggest attack path |
-| `/profile <target>` | Build passive intelligence profile |
-| `/ctf <path>` | Solve local CTF challenge |
-| `/report` | Generate penetration test report |
-| `/swarm <objective>` | Dispatch parallel sub-agent swarm |
-| `/skills [query]` | List/search available modules |
+| `/mode [name\|off]` | Select the attack workflow methodology (`/mode` lists them) |
+| `/analyze <target>` | Classify a target and suggest an attack path |
+| `/profile <target>` | Build a passive intelligence profile |
+| `/ctf <file-or-dir>` | Run local CTF artifact triage and solver |
+| `/swarm <objective>` | Dispatch a parallel sub-agent swarm |
+| `/skills [query]` | List and search available execution modules |
 
-**Controls — Settings**
+**Settings**
 | Command | Description |
 | --- | --- |
-| `/config [set KEY VALUE]` | View or modify settings |
-| `/set <KEY> <VALUE>` | Quickly set a config value (alias: `/config set`) |
-| `/providers` | Provider health & routing status dashboard |
-| `/theme [name]` | Switch color theme (dark/light/dracula/nord/gruvbox) |
-| `/auto [on\|off]` | Toggle autopilot — auto-accept long-running tools (`Ctrl+A`) |
-| `/set EVASION [high\|medium\|low]` | Runtime: `OPSEC` alias — rate-limiting & evasion |
-| `/set ISOLATION [on\|off]` | Runtime: `SANDBOX` alias — Docker isolation |
+| `/config [set KEY VALUE]` | View settings, or change one (e.g. `/config set EVASION high`) |
+| `/providers` | Provider keys and endpoints |
+| `/theme [name]` | Switch color theme |
+| `/models [name\|index]` | Pick or switch the LLM model at runtime |
+| `/auto [on\|off]` | Toggle autopilot, which auto-accepts long-running tools (`Ctrl+A`) |
+| `/toolset [coder\|arsenal]` | Switch the agent interface |
 
-**Session — Metrics & Lifecycle**
+Runtime keys for `/config set`: `EVASION` (alias `OPSEC`: `off`, `low`, `medium`, `high`), `ISOLATION` (alias `SANDBOX`: `on`, `off`), `EXECUTION_MODE` (alias `AUTOPILOT`: `manual`, `autonomous`), `THEME`, `TOOLSET`, `AI_PROVIDER`, `AI_MODEL`.
+
+**Session**
 | Command | Description |
 | --- | --- |
 | `/help` | Command reference |
-| `/status` | Session metrics: runtime, tools run, findings, phase |
-| `/cost` | Token usage breakdown |
+| `/status` | Session metrics: phase, activity, tools run, findings |
+| `/cost` | Token usage and estimated cost |
 | `/health` | Environment diagnostics: Docker, dependencies, sandbox |
-| `/timeline` | Execution log: when each tool ran, duration, results |
-| `/findings` | Detection summary: vulns, creds, flags, info |
-| `/setup` | Configuration wizard |
-| `/new` | Clear session memory (confirms `yes`/`no`) |
-| `/resume` | Resume interrupted execution from last checkpoint |
-| `/copy` | Export transcript to clipboard & file |
-| `/clear` | Clear visible terminal output |
-| `/exit` `/quit` | Terminate session gracefully |
+| `/timeline` | Execution log: when each tool ran, its duration, and results |
+| `/findings` | Findings and loot from this session |
+| `/setup` | Run the configuration wizard |
+| `/new` | Clear session memory (asks for `yes` to confirm) |
+| `/resume` | Resume an interrupted run from its last checkpoint |
+| `/copy` | Export the transcript to the clipboard and a file |
+| `/clear` | Clear the visible output |
+| `/exit` (`/quit`) | Exit |
 
-**UI — Display**
+**Interface**
 | Command | Description |
 | --- | --- |
-| `/sidebar` | Toggle sidebar panel (Ctrl+B) |
-| `/details` | Toggle tool detail panel (Ctrl+T) |
+| `/sidebar` | Toggle the sidebar (`Ctrl+B`) |
+| `/subagents` | Toggle the live subagent panel (`Ctrl+X` then `s`) |
 
 ---
 

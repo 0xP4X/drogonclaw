@@ -106,3 +106,19 @@ func TestModelUnavailableRegistryRoundTrip(t *testing.T) {
 		t.Fatal("blank model names must be ignored")
 	}
 }
+
+func TestClassifyLLM404WithoutModelMentionIsEndpointError(t *testing.T) {
+	const model = "claude-haiku-5-5"
+	t.Cleanup(func() { MarkModelAvailable(model) })
+
+	err := classifyLLMError(model, testAPIError(http.StatusNotFound, `{"error":{"type":"not_found_error","message":"Not Found"}}`))
+	if err == nil || !strings.Contains(err.Error(), "endpoint not found") || !strings.Contains(err.Error(), "/v1") {
+		t.Fatalf("404 without a model mention must report the endpoint, got: %v", err)
+	}
+	if strings.Contains(err.Error(), "not available") {
+		t.Fatalf("endpoint 404 must not be reported as a retired model: %v", err)
+	}
+	if ModelUnavailableReason(model) != "" {
+		t.Fatal("endpoint 404 must not mark the model unavailable")
+	}
+}

@@ -201,13 +201,13 @@ func applyRunMode(opts cliOptions) {
 	}
 	if *opts.forceSandbox {
 		os.Setenv("USE_SANDBOX", "true")
-		fmt.Println("  [+] Launching in SANDBOX mode (Docker/Kali)")
+		fmt.Println("  + Launching in SANDBOX mode (Docker/Kali)")
 		return
 	}
 	os.Setenv("USE_SANDBOX", "false")
-	fmt.Println("  [+] Launching in NATIVE mode (host OS)")
+	fmt.Println("  + Launching in NATIVE mode (host OS)")
 	if len(opts.extraArgs) > 0 {
-		fmt.Printf("  [*] Environment details: %s\n", strings.Join(opts.extraArgs, " "))
+		fmt.Printf("  · Environment details: %s\n", strings.Join(opts.extraArgs, " "))
 	}
 }
 

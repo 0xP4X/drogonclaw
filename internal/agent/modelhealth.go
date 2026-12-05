@@ -93,6 +93,18 @@ func providerErrorDetail(apiErr *openai.Error) string {
 	return body
 }
 
+// endpointNotFoundError reports a 404 that does not name a model. That is a
+// wrong base URL or path, not a retired model, so the model must not be
+// flagged in the picker and the operator needs the URL that was actually hit.
+func endpointNotFoundError(apiErr *openai.Error) error {
+	where := "the configured endpoint"
+	if apiErr.Request != nil && apiErr.Request.URL != nil {
+		u := apiErr.Request.URL
+		where = u.Scheme + "://" + u.Host + u.Path
+	}
+	return fmt.Errorf("endpoint not found (HTTP %d) at %s — check the base URL; Anthropic's OpenAI-compatible base must end in /v1 (ANTHROPIC_BASE_URL=https://api.anthropic.com/v1)", apiErr.StatusCode, where)
+}
+
 // classifyLLMError converts a raw SDK error into an actionable message and,
 // for definitive availability failures, records the model so the picker can
 // flag it. It returns the original error untouched when nothing more useful
@@ -115,6 +127,9 @@ func classifyLLMError(model string, err error) error {
 	}
 	switch apiErr.StatusCode {
 	case http.StatusNotFound, http.StatusGone:
+		if !strings.Contains(strings.ToLower(detail), "model") {
+			return endpointNotFoundError(apiErr)
+		}
 		reason := "unavailable (HTTP " + fmt.Sprint(apiErr.StatusCode) + ")"
 		if detail != "" {
 			reason = detail
