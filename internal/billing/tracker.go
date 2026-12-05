@@ -110,23 +110,42 @@ func (t *Tracker) Breakdown() map[string]ModelUsage {
 // Render returns a human-readable cost summary string.
 func (t *Tracker) Render() string {
 	total := t.Total()
-	cost := t.TotalCost()
 	var sb strings.Builder
-	sb.WriteString("═══════════════════════════════════════════\n")
-	sb.WriteString(" LLM USAGE & ESTIMATED COST\n")
-	sb.WriteString("═══════════════════════════════════════════\n\n")
-	fmt.Fprintf(&sb, "  Prompt tokens:     %d\n", total.PromptTokens)
-	fmt.Fprintf(&sb, "  Completion tokens: %d\n", total.CompletionTokens)
-	fmt.Fprintf(&sb, "  Total tokens:      %d\n", total.TotalTokens)
-	fmt.Fprintf(&sb, "  Est. cost:         $%.4f\n\n", cost)
+	fmt.Fprintf(&sb, "  Tokens   %d in · %d out · %d total\n", total.PromptTokens, total.CompletionTokens, total.TotalTokens)
 
+	unpriced := 0
 	breakdown := t.Breakdown()
-	if len(breakdown) > 0 {
-		sb.WriteString("  By model:\n")
-		for _, m := range breakdown {
-			fmt.Fprintf(&sb, "    %-30s  %d / %d tokens  $%.4f\n", m.Model, m.PromptTokens, m.CompletionTokens, m.Cost)
+	for _, m := range breakdown {
+		if _, ok := t.pricingFor(m.Model); !ok {
+			unpriced++
 		}
 	}
-	sb.WriteString("\n═══════════════════════════════════════════\n")
+	if len(breakdown) > 0 {
+		sb.WriteString("\n")
+		for _, m := range breakdown {
+			cost := "price unknown"
+			if _, ok := t.pricingFor(m.Model); ok {
+				cost = fmt.Sprintf("$%.4f", m.Cost)
+			}
+			fmt.Fprintf(&sb, "  %-30s %d in · %d out   %s\n", m.Model, m.PromptTokens, m.CompletionTokens, cost)
+		}
+	}
+	sb.WriteString("\n")
+	if unpriced == len(breakdown) {
+		sb.WriteString("  Estimated cost   unavailable: no price configured for these models\n")
+	} else {
+		fmt.Fprintf(&sb, "  Estimated cost   $%.4f", t.TotalCost())
+		if unpriced > 0 {
+			fmt.Fprintf(&sb, " (excludes %d model(s) without a price)", unpriced)
+		}
+		sb.WriteString("\n")
+	}
 	return sb.String()
+}
+
+func (t *Tracker) pricingFor(model string) (Pricing, bool) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	p, ok := t.pricing[model]
+	return p, ok
 }

@@ -18,6 +18,7 @@ import (
 	"github.com/0xP4X/drogonclaw-go/internal/intel"
 	"github.com/0xP4X/drogonclaw-go/internal/shellutil"
 	tea "github.com/charmbracelet/bubbletea"
+	"github.com/charmbracelet/lipgloss"
 )
 
 // ansiRE strips terminal escape sequences so copied output is plain text.
@@ -546,51 +547,55 @@ func sessionCommands() []slashCommand {
 	}
 }
 
-// handleFindingsSummary shows a structured, color-coded summary of detected findings
+// handleFindingsSummary lists every finding of this session as one aligned
+// row: kind, evidence, and the tool that produced it.
 func (m *Model) handleFindingsSummary() (*Model, tea.Cmd) {
-	var sb strings.Builder
-	sb.WriteString("\n")
-	sb.WriteString(SectionHeaderStyle.Render("  Findings and loot") + "\n")
-	sb.WriteString(SectionRuleStyle.Render("  "+strings.Repeat("─", 64)) + "\n\n")
-
+	dim := lipgloss.NewStyle().Foreground(m.theme.TextDim)
 	if len(m.findings) == 0 {
-		sb.WriteString(HintDescStyle.Render("  No security findings detected in current session yet.\n"))
-		sb.WriteString(HintDescStyle.Render("  Run recon or exploitation tasks (e.g. /analyze target.com) to discover assets.\n"))
-		sb.WriteString(HintDescStyle.Render("  Tip: findings auto-appear inline after each run — and use /timeline for raw evidence.\n\n"))
-	} else {
-		sb.WriteString(fmt.Sprintf("  Total Session Findings: %d\n", len(m.findings)))
-		sb.WriteString(HintDescStyle.Render("  /timeline for raw evidence  ·  inline badges show after each run\n\n"))
-		for i, f := range m.findings {
-			display, source := splitFinding(f)
-			evidence := display
-			if idx := strings.Index(display, "] "); idx >= 0 {
-				evidence = strings.TrimSpace(display[idx+2:])
-			}
-			if evidence == "" {
-				evidence = display
-			}
-			badge := ToolDoneStyle.Render(" FINDING ")
-			low := strings.ToLower(f)
-			switch {
-			case strings.Contains(low, "flag") || strings.Contains(low, "ctf"):
-				badge = StatusOnStyle.Render(" 🚩 FLAG ")
-			case strings.Contains(low, "cve-") || strings.Contains(low, "vulnerability") || strings.Contains(low, "rce") || strings.Contains(low, "sqli") || strings.Contains(low, "xss"):
-				badge = StatusAlertStyle.Render(" ⚡ VULN ")
-			case strings.Contains(low, "credential") || strings.Contains(low, "password") || strings.Contains(low, "hash"):
-				badge = WarningStyle.Render(" 🔑 CRED ")
-			case strings.Contains(low, "[info]"):
-				badge = InfoStyle.Render(" 🔍 INFO ")
-			}
-			srcHint := ""
-			if source != "" {
-				srcHint = HintDescStyle.Render(fmt.Sprintf("  ← %s", source))
-			}
-			sb.WriteString(fmt.Sprintf("  %d. %s %s%s\n", i+1, badge, truncate(evidence, 96), srcHint))
-		}
-		sb.WriteString("\n")
+		m.appendLine("")
+		m.appendLine(m.theme.HeaderStyle().Render("  Findings"))
+		m.appendLine(dim.Render("  No findings yet. Run a scan or /analyze <target> to start."))
+		m.appendLine("")
+		return m, nil
 	}
-	m.appendLine(sb.String())
+
+	const evidenceW = 64
+	m.appendLine("")
+	m.appendLine(m.theme.HeaderStyle().Render(fmt.Sprintf("  Findings (%d)", len(m.findings))))
+	m.appendLine("")
+	for _, f := range m.findings {
+		display, source := splitFinding(f)
+		kind := findingKind(f)
+		evidence := display
+		if idx := strings.Index(display, "] "); idx >= 0 {
+			evidence = strings.TrimSpace(display[idx+2:])
+		}
+		label, style := findingKindLabel(kind, m.theme)
+		row := "  " + style.Render(fmt.Sprintf("%-14s", label)) + "  " +
+			lipgloss.NewStyle().Foreground(m.theme.Text).Render(truncate(evidence, evidenceW))
+		if source != "" {
+			row += "  " + dim.Render(agent.ToolLabel(source))
+		}
+		m.appendLine(row)
+	}
+	m.appendLine("")
+	m.appendLine(dim.Render("  Raw evidence for each run: /timeline"))
+	m.appendLine("")
 	return m, nil
+}
+
+// findingKindLabel returns the table label and colour for a finding kind.
+func findingKindLabel(kind string, t Theme) (string, lipgloss.Style) {
+	switch kind {
+	case "flag":
+		return "flag", lipgloss.NewStyle().Foreground(t.Success).Bold(true)
+	case "vuln":
+		return "vulnerability", lipgloss.NewStyle().Foreground(t.Error).Bold(true)
+	case "cred":
+		return "credential", lipgloss.NewStyle().Foreground(t.Warning).Bold(true)
+	default:
+		return "info", lipgloss.NewStyle().Foreground(t.Accent)
+	}
 }
 
 func uiCommands() []slashCommand {

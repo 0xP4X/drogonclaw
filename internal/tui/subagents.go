@@ -143,7 +143,7 @@ func (m *Model) subagentBegin(ev agent.Event) {
 
 	label := fmt.Sprintf("◈ Task ── %s", run.Name)
 	if run.Tool != "" {
-		label += fmt.Sprintf(" [%s]", run.Tool)
+		label += fmt.Sprintf(" [%s]", agent.ToolLabel(run.Tool))
 	}
 	m.appendLine(subagentStartStyle(m).Render(label))
 	run.headerLine = len(m.lines) - 1
@@ -301,13 +301,15 @@ func subagentStats(run *SubagentRun) string {
 }
 
 func formatSubagentCall(tool, args string) string {
-	if tool == "" {
-		tool = "task"
+	label := "task"
+	if tool != "" {
+		label = agent.ToolLabel(tool)
 	}
-	if args == "" || args == "{}" {
-		return tool
+	detail := agent.ToolDetail(args)
+	if detail == "" {
+		return label
 	}
-	return fmt.Sprintf("%s %s", tool, truncate(args, 72))
+	return label + "  " + truncate(detail, 72)
 }
 
 // ── Keyboard ────────────────────────────────────────────────────────────────
@@ -477,7 +479,7 @@ func (m *Model) renderSubagentsPanel(width, height int) string {
 			Width(width).
 			Height(height).
 			Foreground(m.theme.TextMuted).
-			Render("  No subagent tasks have run in this session.\n\n  Subagents appear here when the agent delegates work.\n  Press Esc to return.")
+			Render("  No subagent tasks yet. They appear when the agent delegates work. Esc returns.")
 	}
 	if m.subagentSel >= len(m.subagents) {
 		m.subagentSel = len(m.subagents) - 1
@@ -551,7 +553,7 @@ func (m *Model) renderSubagentDetail(width, height int, run *SubagentRun) string
 	if run.Tool != "" {
 		lines = append(lines, fmt.Sprintf("  %s %s",
 			lipgloss.NewStyle().Foreground(m.theme.TextMuted).Render("Tool:"),
-			lipgloss.NewStyle().Foreground(m.theme.Accent).Render(run.Tool)))
+			lipgloss.NewStyle().Foreground(m.theme.Accent).Render(agent.ToolLabel(run.Tool))))
 	}
 	status := lipgloss.NewStyle().Foreground(m.theme.Success).Render("✓ complete " + run.Duration.Round(time.Second).String())
 	if run.Status == "running" {
@@ -587,7 +589,7 @@ func (m *Model) renderSubagentDetail(width, height int, run *SubagentRun) string
 			}
 			lines = append(lines, fmt.Sprintf("   %s %s %s%s",
 				glyphStyle.Render(glyph),
-				lipgloss.NewStyle().Foreground(m.theme.Text).Render(call.Tool),
+				lipgloss.NewStyle().Foreground(m.theme.Text).Render(agent.ToolLabel(call.Tool)),
 				lipgloss.NewStyle().Foreground(m.theme.TextDim).Render(truncate(call.Args, max(8, w-40))),
 				lipgloss.NewStyle().Foreground(m.theme.TextDim).Render(dur)))
 			if call.Result != "" && call.Status != "running" {

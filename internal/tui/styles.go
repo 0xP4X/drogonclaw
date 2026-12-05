@@ -579,20 +579,16 @@ var (
 
 	ToolArgsStyle = lipgloss.NewStyle().
 			Foreground(ColorSubtle).
-			Italic(true).
-			MarginLeft(2)
+			Italic(true)
 
 	ToolOutputStyle = lipgloss.NewStyle().
-			Foreground(ColorOutputInfo).
-			MarginLeft(2)
+			Foreground(ColorOutputInfo)
 
 	ToolOutputSuccessStyle = lipgloss.NewStyle().
-				Foreground(ColorOutputSuccess).
-				MarginLeft(2)
+				Foreground(ColorOutputSuccess)
 
 	ToolOutputErrorStyle = lipgloss.NewStyle().
-				Foreground(ColorOutputError).
-				MarginLeft(2)
+				Foreground(ColorOutputError)
 )
 
 var (

@@ -1153,7 +1153,7 @@ func (o *Orchestrator) Execute(ctx context.Context, userMsg string, events chan<
 					Args:    prettyArgs,
 					Content: est.Round(time.Minute).String(),
 				}
-				events <- Event{Type: EvStatus, Content: fmt.Sprintf("Awaiting operator acceptance to run %s (est. %s)...", tc.Function.Name, est.Round(time.Minute))}
+				events <- Event{Type: EvStatus, Content: fmt.Sprintf("Awaiting operator acceptance to run %s (est. %s)...", ToolLabel(tc.Function.Name), est.Round(time.Minute))}
 				core.GlobalHitL.RequestApprovalWithDetail(core.ApprovalDuration, est.Round(time.Minute).String())
 				if err := core.GlobalHitL.Wait(ctx); err != nil {
 					if o.actions != nil {
