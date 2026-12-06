@@ -71,11 +71,11 @@ func (s *Summary) Write(outDir string) (string, error) {
 		md.WriteString("## Historical Comparison\n\n")
 		md.WriteString("| Run | Solved | Rate | Avg Duration |\n")
 		md.WriteString("| --- | --- | --- | --- |\n")
-		
+
 		// Add current run
-		md.WriteString(fmt.Sprintf("| %s (current) | %d/%d | %.1f%% | %s |\n", 
+		md.WriteString(fmt.Sprintf("| %s (current) | %d/%d | %.1f%% | %s |\n",
 			s.RunAt.Format("2006-01-02 15:04"), s.Solved, s.Total, s.SuccessRate, s.AvgDuration))
-		
+
 		// Add previous runs (last 5)
 		start := max(0, len(historicalData)-5)
 		for _, hist := range historicalData[start:] {
@@ -157,7 +157,7 @@ func loadHistoricalData(path string) ([]HistoricalRun, error) {
 // saveToHistory saves the current run to historical data
 func saveToHistory(path string, s *Summary) {
 	runs, _ := loadHistoricalData(path)
-	
+
 	// Add current run
 	runs = append(runs, HistoricalRun{
 		RunAt:       s.RunAt,
@@ -167,28 +167,28 @@ func saveToHistory(path string, s *Summary) {
 		SuccessRate: s.SuccessRate,
 		AvgDuration: s.AvgDuration,
 	})
-	
+
 	// Keep only last 20 runs
 	if len(runs) > 20 {
 		runs = runs[len(runs)-20:]
 	}
-	
+
 	data, err := jsonMarshalIndent(runs)
 	if err != nil {
 		return
 	}
-	
+
 	os.WriteFile(path, data, 0644)
 }
 
 // CompareRuns compares two benchmark summaries
 func CompareRuns(current, previous *Summary) string {
 	var sb strings.Builder
-	
+
 	sb.WriteString("# Benchmark Comparison\n\n")
 	sb.WriteString(fmt.Sprintf("Current run: %s\n", current.RunAt.Format(time.RFC3339)))
 	sb.WriteString(fmt.Sprintf("Previous run: %s\n\n", previous.RunAt.Format(time.RFC3339)))
-	
+
 	// Success rate change
 	rateDiff := current.SuccessRate - previous.SuccessRate
 	status := "improved"
@@ -197,17 +197,17 @@ func CompareRuns(current, previous *Summary) string {
 	}
 	sb.WriteString(fmt.Sprintf("**Success Rate:** %.1f%% → %.1f%% (%.1f%% %s)\n\n",
 		previous.SuccessRate, current.SuccessRate, rateDiff, status))
-	
+
 	// Per-challenge comparison
 	sb.WriteString("## Challenge Changes\n\n")
 	sb.WriteString("| Challenge | Previous | Current | Change |\n")
 	sb.WriteString("| --- | --- | --- | --- |\n")
-	
+
 	prevMap := make(map[string]Outcome)
 	for _, o := range previous.Outcomes {
 		prevMap[o.ID] = o
 	}
-	
+
 	for _, curr := range current.Outcomes {
 		prev, exists := prevMap[curr.ID]
 		if exists {
@@ -223,7 +223,6 @@ func CompareRuns(current, previous *Summary) string {
 		}
 	}
 	sb.WriteString("\n")
-	
+
 	return sb.String()
 }
-

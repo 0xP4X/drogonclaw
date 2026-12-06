@@ -1,18 +1,14 @@
-support.plug.tech
-www.plug.tech
-www.sell.plug.tech
-sell.plug.tech
-zevdh.plug.tech
-rma.plug.tech
-account.plug.tech
-returns.plug.tech
-wholesale.plug.tech
-fkphp.plug.tech
-blog.plug.tech
-core.plug.tech
-hblcr.plug.tech
-help.plug.tech
-l.plug.tech
-shop.plug.tech
-claim.plug.tech
-trk.plug.tech
+=== / ERROR: [SSL: UNEXPECTED_EOF_WHILE_READING] EOF occurred in violation of protocol (_ssl.c:1127) ===
+
+=== /robots.txt ERROR: [SSL: UNEXPECTED_EOF_WHILE_READING] EOF occurred in violation of protocol (_ssl.c:1127) ===
+
+=== /admin ERROR: [SSL: UNEXPECTED_EOF_WHILE_READING] EOF occurred in violation of protocol (_ssl.c:1127) ===
+
+=== /login ERROR: [SSL: UNEXPECTED_EOF_WHILE_READING] EOF occurred in violation of protocol (_ssl.c:1127) ===
+
+=== /api ERROR: [SSL: UNEXPECTED_EOF_WHILE_READING] EOF occurred in violation of protocol (_ssl.c:1127) ===
+
+=== /health ERROR: [SSL: UNEXPECTED_EOF_WHILE_READING] EOF occurred in violation of protocol (_ssl.c:1127) ===
+
+=== /flag ERROR: [SSL: UNEXPECTED_EOF_WHILE_READING] EOF occurred in violation of protocol (_ssl.c:1127) ===
+
