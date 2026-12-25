@@ -339,7 +339,7 @@ dependencies = [
 
 [[package]]
 name = "dc-agent"
-version = "0.2.0"
+version = "2.0.0"
 dependencies = [
  "dc-engine",
  "dc-llm",
@@ -354,7 +354,7 @@ dependencies = [
 
 [[package]]
 name = "dc-cli"
-version = "0.2.0"
+version = "2.0.0"
 dependencies = [
  "clap",
  "dc-agent",
@@ -371,7 +371,7 @@ dependencies = [
 
 [[package]]
 name = "dc-engine"
-version = "0.2.0"
+version = "2.0.0"
 dependencies = [
  "dc-scope",
  "futures-util",
@@ -384,7 +384,7 @@ dependencies = [
 
 [[package]]
 name = "dc-llm"
-version = "0.2.0"
+version = "2.0.0"
 dependencies = [
  "reqwest",
  "serde_json",
@@ -392,7 +392,7 @@ dependencies = [
 
 [[package]]
 name = "dc-scope"
-version = "0.2.0"
+version = "2.0.0"
 dependencies = [
  "regex",
  "serde_json",
@@ -400,7 +400,7 @@ dependencies = [
 
 [[package]]
 name = "dc-store"
-version = "0.2.0"
+version = "2.0.0"
 dependencies = [
  "dc-engine",
  "rusqlite",
@@ -410,7 +410,7 @@ dependencies = [
 
 [[package]]
 name = "dc-tui"
-version = "0.2.0"
+version = "2.0.0"
 dependencies = [
  "crossterm",
  "dc-agent",

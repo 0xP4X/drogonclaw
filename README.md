@@ -1,162 +1,317 @@
 # DrogonClaw
 
-DrogonClaw is a web application security assessment tool written in Rust. It has two layers:
+<div align="center">
+  <img src="assets/logo.png" alt="DrogonClaw Logo" width="300" />
+</div>
 
-- **A deterministic engine** runs concurrent checks (ports, headers, exposed files, crawling, injection tests, access comparison) and records a finding only when a stored response proves it.
-- **A model-driven agent** chooses the next step with a language model, using the engine's tools plus an optional sandbox, intercepting proxy, headless browser, skill library, web search, and parallel child agents. The model cannot record a finding by itself: a finding is accepted only when its quoted text appears in evidence the engine stored.
+<div align="center">
 
-Every finding carries the request, the response status and the excerpt that proved it. Reports include CVSS 3.1 scores. `drogonclaw runs verify` replays stored findings to check that they still reproduce.
+[![CI](https://github.com/0xP4X/drogonclaw/actions/workflows/ci.yml/badge.svg)](https://github.com/0xP4X/drogonclaw/actions/workflows/ci.yml)
+[![npm](https://img.shields.io/npm/v/drogonclaw?logo=npm&logoColor=white)](https://www.npmjs.com/package/drogonclaw)
+[![License](https://img.shields.io/badge/license-AGPL%20v3-000000?logo=gnu&logoColor=white)](LICENSE)
+[![Rust](https://img.shields.io/badge/Rust-2024%20edition-000000?logo=rust&logoColor=white)](https://www.rust-lang.org)
+[![Platform](https://img.shields.io/badge/platform-Linux%20only-important)](docs/ARCHITECTURE.md)
+[![Docker](https://img.shields.io/badge/sandbox-Docker-2496ED?logo=docker&logoColor=white)](containers/scanners/Dockerfile)
+[![Security](https://img.shields.io/badge/security-policy-0f766e)](SECURITY.md)
 
-DrogonClaw is for authorized testing. Non-local targets need `--authorized`, and every request and shell command is checked against the scope you set.
+</div>
 
-## Build and test
+> **Web Application Security Assessment in Rust: a deterministic engine and a model-driven agent**
 
-```bash
-cargo build --workspace --release      # binary: target/release/drogonclaw
-cargo test --workspace
-```
+DrogonClaw checks web applications for weaknesses. Its engine runs concurrent checks and records a finding only when a stored response proves it. Its agent uses a language model to choose the next step, with the engine's tools, an optional Docker sandbox, an intercepting proxy, a headless browser, a skill library, web search and parallel child agents. The model cannot record a finding on its own: a finding is accepted only when the quoted text appears in evidence the engine stored.
 
-The tests start local fixture servers. They need no internet, no model, and no API key. The browser and Docker tests are skipped when Chromium or Docker is not available.
+[Quick Start](#quick-start) | [Capabilities](#capabilities) | [Architecture](#architecture) | [Commands](#commands) | [Development](#development) | [Documentation](#documentation) | [Roadmap](docs/PENTEST_ROADMAP.md)
 
-## Quick start
+---
 
-```bash
-drogonclaw pentest http://127.0.0.1:3000/ --ports 3000          # engine scan
-drogonclaw runs show 1                                           # stored run
-drogonclaw runs verify 1                                         # replay each finding
-drogonclaw scope check --scope app.example.com https://app.example.com/
-```
+## Warning
 
-Run `drogonclaw` with no arguments to open the console (`/setup` on first run, `/scan`, `/key`, `/model`, `/help`).
+> [!WARNING]
+> **Linux Only, Authorized Testing Only**
+> DrogonClaw is built for Linux (Kali, Ubuntu, Debian). Its sandbox and scoped networking use Linux namespaces and iptables. **Never** use it against systems without explicit written authorization. Non-local targets need `--authorized`, and every request and shell command is checked against the scope you set.
 
-## Engine scans
+---
 
-```bash
-drogonclaw pentest https://app.example.com/ --authorized --scope app.example.com
-drogonclaw pentest http://127.0.0.1:8080/ --json --no-record
-```
+## Capabilities
 
-| Option | Meaning |
-|---|---|
-| `--scope` | Comma-separated hosts, `*.domain`, IPs or CIDRs. Default: the target host. Loopback is always in scope. |
-| `--ports` | Ports to connect to, such as `80,443,8000-8100`, or `none`. Default: the target's own port. |
-| `--max-requests` | Hard cap on requests across all agents. |
-| `--concurrency`, `--per-host`, `--timeout` | Limits on parallel requests, per host, and per request in seconds. |
-| `--max-pages`, `--max-depth` | Crawl limits. |
-| `--inject-agents` | Number of parallel injection agents. |
-| `--login-url`, `--login-user`, `--login-user-field`, `--login-pass-field`, `--login-form`, `--token-pointer` | Authenticated scan. The password is read only from `DROGONCLAW_PASSWORD`. |
-| `--auth-header`, `--auth-cookie` | Supply credentials directly. Values are visible in the process list. |
-| `--json`, `--no-record` | JSON output; skip saving the run. |
+### Engine (deterministic)
+- **Concurrent checks** for ports, security headers and cookies, exposed files and directories (with a soft-404 baseline), crawling (links, forms, API paths in JavaScript, secrets, source maps), and injection (reflection, error-based and blind SQL injection, open redirect with allowlist bypass, path traversal, template injection, stack traces, JSON login SQL injection and authentication bypass).
+- **Evidence for every finding.** The request line, the status and the excerpt are stored. A control request guards the injection checks.
+- **Authenticated scans** with a login that fails closed, and an access check that compares authenticated responses with anonymous ones.
+- **Scope and budget** on every request: scope rules for hosts, wildcards, IPs and CIDRs, one request budget shared by all agents, per-host limits and body caps.
+- **CVSS 3.1 base scores** on reported findings, and **root-cause merging** in reports, so one weakness is not counted several times.
+- **Replay verification** (`drogonclaw runs verify`) replays stored findings and reports whether each still reproduces.
+- **Recording proxy** that forwards plain HTTP through the scope check and the budget, and tunnels HTTPS without decrypting it.
 
-The engine's checks, and the evidence each one needs before it reports a finding:
+### Agent (model-driven)
+- **ReAct loop** with providers for Ollama, NVIDIA, OpenAI and Anthropic. Providers that support it receive structured tool calls, and every tool's arguments are checked against a schema before it runs.
+- **Evidence ledger and counterevidence.** A finding must quote stored evidence and state the strongest case against it, with a confidence level.
+- **Hypotheses and coverage.** The agent opens candidates and closes each as confirmed, ruled out or proof gap. Every check it runs is logged, so the report shows what was not tested.
+- **Parallel child agents.** Up to four children run at once on separate objectives, sharing the request budget.
+- **Sandboxed shell.** Commands run in a Docker container with no host mounts, all capabilities dropped and a read-only root. The scanner image carries nmap, sqlmap, ffuf and common utilities. Networking is `none`, `host`, or `scoped` (an iptables allowlist with a privilege drop).
+- **Approval gate.** Shell commands and file writes need your approval, each labelled with a risk category. An optional model judge can approve commands the rules do not classify, but never a write or a risky command.
+- **Intercepting proxy tools.** The agent can list, view and replay traffic that its shell commands sent through the proxy.
+- **Headless browser** (Chromium) that renders pages with their JavaScript, through the proxy, so the scope check covers every request a page makes.
+- **Web search** through a SearXNG endpoint you choose. There is no default provider.
+- **34 skills** in `skills/`: checklists for web vulnerability classes, API and authorization checks, business logic and race conditions.
 
-| Agent | Checks | Proof required |
-|---|---|---|
-| `ports` | TCP connect scan of the listed ports | connection accepted |
-| `headers` | HSTS, CSP, clickjacking, nosniff, version banners, cookie flags, CORS (reflected origin, credentials, wildcard), HTTP TRACE | the header's absence or value in the response |
-| `discover` | Wordlist paths: `.git/config`, `.env`, directory listings, actuator, phpinfo, server-status, metrics, API specs | a content signature that a soft-404 baseline does not produce |
-| `crawl` | Links, forms, API paths in JavaScript, secrets (masked), source maps, external redirect destinations | the matched text, masked where it is a secret |
-| `auth` | Login as the operator's account (stops if it fails) | HTTP success and a token or session |
-| `access` | Authenticated GET endpoints requested again without credentials | identical JSON response without credentials (Medium for sensitive names, Info otherwise) |
-| `inject-N` | Reflection, error-based SQL injection, blind SQL injection, open redirect (with allowlist bypass), path traversal, template injection, stack traces, JSON login SQL injection and authentication bypass | the specific response change each check describes; a control request must not show it |
+### Reports and history
+- Markdown and JSON reports with verified findings, CVSS scores, the counterevidence and confidence recorded for each finding, candidate hypotheses, threat model and coverage.
+- Run history in SQLite (`~/.drogonclaw-rs/runs.db`). The store refuses databases from a newer schema.
 
-Findings that describe one root cause are merged in reports: SQL checks on one parameter count as one weakness, and header checks are merged per host. The run history keeps every raw finding.
+---
 
-## Model-driven agent
+## Quick Start
 
-```bash
-export NVIDIA_API_KEY='...'          # or OPENAI_API_KEY / ANTHROPIC_API_KEY; ollama needs no key
-drogonclaw agent "Assess the product search for SQL injection, then finish." \
-  --target http://127.0.0.1:3000/ --provider nvidia --model <model-id> --max-steps 12
-```
+### Requirements
 
-- **Providers.** `ollama` (default, local), `nvidia` (OpenAI-compatible), `openai`, `anthropic`. Keys come from the environment or the console's `/key` command.
-- **Tools.** The model can call: `http`, `probe`, `crawl`, `test`, `headers`, `port`, `finding`, `candidate`, `threat_model`, `unknown`, `resolve`, `skill`, `parallel`, `browser`, `web_search`, `proxy_list`, `proxy_view`, `proxy_replay`, `read_file`, `list_dir`, `write_file`, `shell`, `ask_user`, `finish`. Each tool's arguments are checked against a schema before it runs.
-- **Evidence.** Each response gets an id such as `E3`. A `finding` must quote text from that evidence, and it must include `counterevidence` and a `confidence`.
-- **Limits.** `--max-steps`, the request budget, a repeat guard, a no-progress stop (four steps in a row that add nothing), and the scope check on every request.
-- **Skills.** Workflow files in `./skills` (or `--skills DIR`). The library has 34 checklists for web vulnerability classes, API and authorization checks, business logic and race conditions.
-- **Parallel children.** `parallel` runs up to four child agents at once. They share the request budget. Children cannot start children, use the shell, or ask you questions.
+- Linux x64
+- Rust `1.85` or newer, to build from source (the workspace uses edition 2024)
+- Docker, for sandboxed shell commands
+- Chromium or Google Chrome, for the browser tool (optional)
 
-### Workspace, shell and sandbox
+### Install
+
+**From npm** (Linux x64 prebuilt binary, no Rust needed):
 
 ```bash
-drogonclaw agent "..." --target http://127.0.0.1:3000/ --workspace ./work --sandbox --sandbox-network host
+npm install -g drogonclaw
+drogonclaw --version
 ```
 
-- `--workspace DIR` lets the agent list, read and write files in that folder, and run shell commands there. Each command and write needs your approval (`[y/N]`), and each request is labelled by risk (`deletes_data`, `changes_target`, `disrupts_service`, `review`).
-- `--sandbox [IMAGE]` runs shell commands in a Docker container. The default image, `drogonclaw/scanners:latest`, is built from `containers/scanners/Dockerfile` (nmap, sqlmap, ffuf, curl, jq, netcat, dig, Python with requests). The container sees only the workspace, runs with all capabilities dropped and a read-only root, and runs as the workspace owner.
-- `--sandbox-network` chooses the network:
-  - `none` (default): no network.
-  - `host`: the host's network. The container can reach every service on this machine, and the scope check covers only the command text.
-  - `scoped`: an outbound allowlist enforced by iptables. The target's host and port are always allowed. `--sandbox-allow host[:port]` adds more; wildcards are refused. The firewall is set up as root, then the command runs as the workspace owner with no firewall rights. Local targets are reached through the Docker bridge gateway, which the container sees as `$DC_HOST`.
-- `--sandbox-cap NET_RAW` grants a capability, for example for nmap SYN scans.
-- `--host-shell` runs commands directly on this machine. Use it only if you accept that.
-- `--judge` lets the model pre-review commands the rules do not classify. A command the judge marks safe runs without asking; the judge can never approve a write or a command in a risky category. Capped at 20 reviews per run.
-
-### Intercepting proxy
-
-`--proxy` (needs `--workspace`, or `--browser`) starts a local proxy on 127.0.0.1. Shell commands receive `HTTP_PROXY` and `HTTPS_PROXY`.
-- Plain HTTP is forwarded through the scope check and the request budget, and recorded in full. `Authorization`, cookie and `Set-Cookie` values are redacted.
-- HTTPS uses CONNECT. The tunnel's contents are not decrypted, so only the host and the fact of the tunnel are recorded.
-- The agent can `proxy_list` recent traffic, `proxy_view` one response (which becomes evidence it can quote), and `proxy_replay` a request through the same checks.
-- Scoped sandbox containers cannot reach the proxy. Use `--sandbox-network host` for it.
-
-### Browser
-
-`--browser` lets the agent render pages in headless Chromium (`--browser-binary`, default `chromium`), so JavaScript runs. The browser's traffic goes through the proxy, so every request a page makes is scope-checked, including loopback requests. The rendered DOM becomes evidence. The browser cannot click, type or submit forms yet.
-
-### Web search
-
-`--search-url http://host:port/search` gives the agent a `web_search` tool that queries a SearXNG endpoint with JSON output. DrogonClaw has no default search provider, so queries go only to the endpoint you name. Queries that name the target are refused, and each run may make 10 searches. Search results are observations, not evidence.
-
-## Verifying stored findings
+**From source:**
 
 ```bash
-drogonclaw runs verify 1 [--authorized]
+git clone https://github.com/0xP4X/drogonclaw.git
+cd drogonclaw
+cargo build --release -p dc-cli
+./target/release/drogonclaw --version
 ```
 
-Each stored finding is replayed through the scope check and the budget. The verdicts:
-
-- **REPRODUCED.** The status matches and the evidence text, or the header, is still there.
-- **CHANGED.** The status differs now.
-- **NOT FOUND.** The status matches but the evidence text is gone.
-- **UNVERIFIABLE.** The replay cannot prove the finding, with the reason: POST bodies are not stored, the excerpt is masked (email or secret), the evidence compares two requests, or the header check is not supported yet.
-- **ERROR.** The request failed.
-
-Replay also checks open ports by TCP connect and the supported header findings (CSP, HSTS, nosniff, clickjacking, CORS wildcard).
-
-## Reports, history and storage
-
-- `drogonclaw solve URL` writes Markdown and JSON reports to `--report-dir`.
-- The agent's reports list verified findings with CVSS scores, merged root causes, the counterevidence and confidence recorded for each finding, the candidate hypotheses and their outcomes, the threat model, and the coverage log.
-- Runs are stored in `~/.drogonclaw-rs/runs.db` (override with `--db` or `DROGONCLAW_RS_DB`). `--no-record` skips storage. The store refuses databases from a newer schema version.
-- The console keeps its settings in `config.json` beside the database. Passwords are never saved; keys are saved only with owner-only file permissions.
-
-## Benchmark
+Optional sandbox image, used by `--sandbox`:
 
 ```bash
-drogonclaw bench bench/juice-shop.json --strict
+docker build -t drogonclaw/scanners:latest containers/scanners
 ```
 
-Runs the engine (no model, no API cost) against a target and scores recall against labelled findings, forbidden findings, unlabelled findings, requests and time. `bench/juice-shop.json` labels 11 findings checked by hand against the local Juice Shop. The benchmark guards against regressions on those findings. It does not measure coverage of everything Juice Shop contains, and it does not measure the model agent.
+### First run
 
-## Console
+```bash
+drogonclaw                                                    # open the console; /setup on first run
+drogonclaw pentest http://127.0.0.1:3000/ --ports 3000        # engine scan of a local target
+drogonclaw runs show 1                                        # view a stored run
+drogonclaw runs verify 1                                      # replay each finding
+```
 
-`drogonclaw` (or `drogonclaw tui`) opens the console: a transcript, a prompt box, slash commands, a live panel for scans and agent runs, and saved preferences. Esc stops a running scan or agent. Ctrl+C clears the prompt; twice on an empty prompt exits.
+### Configure
 
-## Security notes
+The console's `/setup` asks for the default target, ports, an optional login and the theme. Provider keys are stored with `/key`, in `config.json` beside the run database, readable only by you. Passwords are never saved. For headless runs, keys can come from the environment (`NVIDIA_API_KEY`, `OPENAI_API_KEY`, `ANTHROPIC_API_KEY`), and the login password from `DROGONCLAW_PASSWORD`.
 
-- Scope is checked before every request and every shell command. Out-of-scope hosts named in commands are refused before anyone is asked.
-- Passwords and tokens are read from the environment, redacted in previews and reports, and never written to a run record.
-- Email addresses in evidence are masked. Secrets are shown only as a short prefix.
-- Shell commands and file writes need approval unless an allowlist entry matches.
+---
 
-## Known limits
+## Supported Providers
 
-- The model agent has not been measured against a benchmark yet; its results depend on the model you choose.
-- The engine does not test stored or DOM-based XSS by execution, SSRF, command injection, XML external entities, GraphQL, authorization across roles, or race conditions. The skills describe how the agent can test these, but the engine has no automated checks for them.
-- No network infrastructure, cloud, mobile or Active Directory testing.
-- HTTPS traffic through the proxy is not decrypted.
-- The browser cannot click or type.
+| Provider | Flag value | Notes |
+| --- | --- | --- |
+| Ollama | `ollama` (default) | Local, no key. Default model `phi3:mini`; small models are weak at tool use. |
+| NVIDIA NIM | `nvidia` | OpenAI-compatible API at `integrate.api.nvidia.com`. Default 3000 output tokens, since reasoning models need room. |
+| OpenAI | `openai` | Chat Completions API with JSON-mode or tool calls. |
+| Anthropic | `anthropic` | Messages API with tool use. |
 
-See [`docs/PENTEST_ROADMAP.md`](docs/PENTEST_ROADMAP.md) for the plan, and [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) for how the crates fit together.
+Provider keys are read from the environment or the stored config. They are never sent anywhere except the provider's own endpoint.
+
+---
+
+## Architecture
+
+```mermaid
+flowchart TD
+    subgraph UI ["Interfaces"]
+        CLI["drogonclaw CLI"]
+        TUI["Console (dc-tui)"]
+    end
+
+    subgraph Agent ["Agent (dc-agent)"]
+        Loop["ReAct loop"]
+        Tools["Tool registry and evidence ledger"]
+        Gate["Approval gate and judge"]
+        Sandbox["Docker sandbox"]
+        Browser["Headless browser"]
+        Skills["Skills"]
+    end
+
+    subgraph Engine ["Engine (dc-engine)"]
+        Run["Phased scheduler"]
+        Checks["Checks: ports, headers, discover, crawl, inject, access"]
+        Web["HTTP layer: scope, budget, session"]
+        Proxy["Recording proxy"]
+        Verify["Replay verification"]
+    end
+
+    Store[("Run store (dc-store)")]
+    Model["Language model (dc-llm)"]
+    Target((("Target")))
+
+    CLI --> Run
+    CLI --> Loop
+    TUI --> Run
+    TUI --> Loop
+    Loop <--> Model
+    Loop --> Tools
+    Tools --> Gate
+    Gate --> Sandbox
+    Tools --> Browser
+    Tools --> Skills
+    Tools --> Checks
+    Run --> Checks
+    Checks --> Web
+    Browser --> Proxy
+    Sandbox --> Proxy
+    Proxy --> Web
+    Web --> Target
+    Verify --> Web
+    Run --> Store
+    Loop --> Store
+```
+
+For the crate-by-crate design, see [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
+
+---
+
+## Commands
+
+### CLI
+
+| Command | Purpose |
+| --- | --- |
+| `drogonclaw` or `drogonclaw tui` | Open the console. |
+| `drogonclaw pentest <url>` | Run the engine against a target. |
+| `drogonclaw agent "<objective>" --target <url>` | Run the model-driven agent. Options: `--provider`, `--model`, `--max-steps`, `--workspace`, `--sandbox`, `--sandbox-network`, `--proxy`, `--browser`, `--search-url`, `--judge`, `--skills`. |
+| `drogonclaw solve <url>` | Run the agent on a challenge and write Markdown and JSON reports. |
+| `drogonclaw runs list \| show <id> \| verify <id>` | Work with stored runs. |
+| `drogonclaw scope check --scope <s> <url>` | Test whether a URL is in scope. |
+| `drogonclaw bench <spec.json>...` | Score the engine against labelled findings (no model). |
+| `drogonclaw agents` | List the engine's agents and what each one checks. |
+
+Every subcommand accepts `--db` to choose the run database. Run `drogonclaw <command> --help` for each one's options.
+
+### Console keys
+
+| Key | Action |
+| --- | --- |
+| `/` | Open the command menu. Tab completes. Enter runs. |
+| `Esc` | Stop a running scan or agent. Otherwise clear the prompt. |
+| `Ctrl+C` | Clear the prompt. Twice on an empty prompt, exit. |
+| `Ctrl+D` | Exit. |
+| `Ctrl+L` | Clear the screen. |
+| `Ctrl+U` | Clear the input line. |
+
+### Slash commands
+
+**Scans and results**
+| Command | Description |
+| --- | --- |
+| `/scan [url] [ports] [--authorized]` | Run an assessment. An empty URL uses your default target. |
+| `/findings [run-id]` | Verified findings with the request and evidence behind each one. |
+| `/timeline [run-id]` | Agent log: requests, findings and timing. |
+| `/runs [run-id]` | Recorded assessments, or one run's summary. |
+| `/status` | The current run: phase, time, requests, findings. |
+| `/agents` | The agents and what each one checks. |
+
+**Settings**
+| Command | Description |
+| --- | --- |
+| `/setup` | Configure the default target, ports, login and theme. |
+| `/login <url> <user> [user-field] \| off` | Save a login for scans. The password is asked for and kept in memory. |
+| `/auth cookie name=value \| header 'Name: value' \| off \| show` | Session credentials, for this session only. |
+| `/config [show] \| set KEY VALUE` | View or change scan settings. |
+| `/key [provider] \| show` | Store a provider's API key. Input is hidden. |
+| `/model [provider] [model-id]` | Show or set the model. |
+| `/theme [ember\|light\|dracula]` | Switch the colour theme. |
+
+**Session**
+| Command | Description |
+| --- | --- |
+| `/health` | Run history, settings and engine status. |
+| `/help` | All commands and keys. |
+| `/new` | Forget the last run and clear the screen. |
+| `/clear` | Clear the screen. |
+| `/copy` | Save the transcript to a file. |
+| `/exit` (`/quit`) | Leave DrogonClaw. |
+
+Free text in the console starts an agent run on the URL it mentions. A non-local URL needs `--authorized` in the same message.
+
+---
+
+## Development
+
+```bash
+cargo build --workspace              # build every crate
+cargo test --workspace               # run all tests (local fixtures; no internet or API key)
+cargo build --release -p dc-cli      # release binary at target/release/drogonclaw
+drogonclaw bench bench/juice-shop.json --strict   # engine regression check
+```
+
+Docker-backed sandbox tests and Chromium-backed browser tests skip when those tools are missing.
+
+### Repository structure
+
+```
+Cargo.toml                 workspace
+crates/
+  dc-scope/                host, wildcard, IP and CIDR scope rules
+  dc-engine/               checks, HTTP layer, scheduler, CVSS, dedup, proxy, verify
+  dc-llm/                  providers, structured tool calls, JSON extraction
+  dc-agent/                agent loop, tool registry, evidence, sandbox, browser, search, skills, reports
+  dc-store/                run history (SQLite)
+  dc-tui/                  console
+  dc-cli/                  the drogonclaw binary
+containers/scanners/       Dockerfile for the sandbox scanner image
+skills/                    34 skill checklists
+bench/                     labelled benchmark specs
+docs/                      architecture, comparison with Strix, roadmap
+assets/                    logo
+```
+
+---
+
+## Documentation
+
+| Document | Description |
+| --- | --- |
+| [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) | Crates, engine phases, agent loop, sandbox, proxy, browser, verification |
+| [docs/STRIX_COMPARISON.md](docs/STRIX_COMPARISON.md) | Capability comparison with Strix, and the remaining gaps |
+| [docs/PENTEST_ROADMAP.md](docs/PENTEST_ROADMAP.md) | Plan toward a fully functional web pentesting tool |
+| [CONTRIBUTING.md](CONTRIBUTING.md) | Development rules and layout |
+| [CHANGELOG.md](CHANGELOG.md) | Version history |
+| [SECURITY.md](SECURITY.md) | Vulnerability reporting |
+
+---
+
+## Security
+
+DrogonClaw is built for authorized security testing only. Report vulnerabilities through [SECURITY.md](SECURITY.md). Never run it against networks without explicit written consent.
+
+## Contributing
+
+See [CONTRIBUTING.md](CONTRIBUTING.md). Make sure `cargo build --workspace` and `cargo test --workspace` pass before you open a pull request.
+
+## Disclaimer
+
+DrogonClaw is designed for **authorized security testing only**. Always get explicit permission before testing any system. Unauthorized access to computer systems is illegal.
+
+## License
+
+GNU AGPL v3. See [LICENSE](LICENSE).
+
+---
+
+## Star History
+
+<a href="https://star-history.com/#0xP4X/drogonclaw&Date">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="https://api.star-history.com/svg?repos=0xP4X/drogonclaw&type=Date&theme=dark" />
+    <source media="(prefers-color-scheme: light)" srcset="https://api.star-history.com/svg?repos=0xP4X/drogonclaw&type=Date" />
+    <img alt="Star History Chart" src="https://api.star-history.com/svg?repos=0xP4X/drogonclaw&type=Date" />
+  </picture>
+</a>
