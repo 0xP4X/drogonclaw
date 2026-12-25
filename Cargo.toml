@@ -1,0 +1,37 @@
+[workspace]
+resolver = "2"
+members = [
+    "crates/dc-scope",
+    "crates/dc-engine",
+    "crates/dc-store",
+    "crates/dc-llm",
+    "crates/dc-agent",
+    "crates/dc-tui",
+    "crates/dc-cli",
+]
+
+[workspace.package]
+version = "0.2.0"
+edition = "2024"
+license = "MIT"
+publish = false
+
+[workspace.dependencies]
+dc-scope = { path = "crates/dc-scope" }
+dc-engine = { path = "crates/dc-engine" }
+dc-store = { path = "crates/dc-store" }
+dc-tui = { path = "crates/dc-tui" }
+dc-llm = { path = "crates/dc-llm" }
+dc-agent = { path = "crates/dc-agent" }
+futures-util = "0.3.34"
+regex = "1.13.2"
+reqwest = { version = "0.13.5", features = ["json"] }
+rusqlite = { version = "0.44.0", features = ["bundled"] }
+serde = { version = "1.0.230", features = ["derive"] }
+serde_json = "1.0.157"
+tokio = { version = "1.55.0", features = ["full"] }
+
+[profile.release]
+lto = "thin"
+codegen-units = 1
+strip = true

@@ -1,0 +1,20 @@
+{
+  "name": "juice-shop anonymous",
+  "target": "http://127.0.0.1:3000/",
+  "ports": [3000],
+  "max_requests": 3000,
+  "expect": [
+    {"check": "sql-error", "url_contains": "/rest/products/search", "param": "q"},
+    {"check": "boolean-sqli", "url_contains": "/rest/products/search", "param": "q"},
+    {"check": "auth-bypass-sqli", "url_contains": "/rest/user/login", "param": "email"},
+    {"check": "open-redirect", "url_contains": "/redirect", "param": "to"},
+    {"check": "directory-listing", "url_contains": "/ftp/"},
+    {"check": "directory-listing", "url_contains": "/encryptionkeys/"},
+    {"check": "directory-listing", "url_contains": "/support/logs/"},
+    {"check": "metrics-exposed", "url_contains": "/metrics"},
+    {"check": "cors-wildcard", "url_contains": "127.0.0.1:3000/"},
+    {"check": "csp-missing", "url_contains": "127.0.0.1:3000/"},
+    {"check": "open-port", "url_contains": "tcp://127.0.0.1:3000"}
+  ],
+  "forbid": []
+}

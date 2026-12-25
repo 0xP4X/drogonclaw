@@ -1,64 +1,31 @@
 # Contributing to DrogonClaw
 
-Thanks for your interest in improving DrogonClaw. This document explains how to
-get a change from your machine into `main`.
-
-## Scope
-
-DrogonClaw is an authorized-security-testing platform. Contributions must:
-
-- Stay within the project's scope of defensive and authorized offensive tooling.
-- Never add code that performs attacks against systems without explicit scope.
-- Respect the existing safety controls (Human-in-the-Loop, sandbox execution,
-  OPSEC registry). Do not weaken or bypass them.
-
-For larger features or behavior changes, open an issue first so the scope is
-agreed before you start implementing.
-
-## Development Setup
-
-Requirements:
-
-- Go `1.26+`
-- Docker (daemon running, for sandbox execution)
-- `golangci-lint` for linting
+## Setup
 
 ```bash
-git clone https://github.com/0xP4X/drogonclaw.git
-cd drogonclaw
-go mod tidy
-make build
+cargo build --workspace
+cargo test --workspace
+docker build -t drogonclaw/scanners:latest containers/scanners   # optional, for sandbox tests
 ```
 
-## Workflow
+## Rules
 
-1. Fork the repository and create a feature branch from `main`.
-2. Make your change. Keep commits focused and write clear messages.
-3. Run the local checks before pushing:
+- **Scope and authorization are non-negotiable.** Every new request path goes through `dc-engine::net::Web`, which enforces scope and the request budget. Every new command path goes through the approval gate (`dc-agent::policy`) and the scope check (`dc-scope`).
+- **Findings need proof.** A new check must describe the proof in its code and in the README. It must not report a finding from the status code alone when the response body can prove more.
+- **Evidence is stored.** Anything the model quotes must exist in the evidence ledger.
+- **No secrets in code, logs, or fixtures.** Test values must be obviously fake (for example `nvapi-SECRETVALUE1234`).
+- **Tests stay offline.** Tests use local fixture servers. Tests that need Docker or Chromium skip when those are missing.
+- **Keep the docs in step.** If a flag, tool, or check changes, update `README.md`, `docs/ARCHITECTURE.md` and `CHANGELOG.md` in the same change.
+- **Comments.** Only where the code cannot say the same thing.
 
-   ```bash
-   make build    # compile the binary
-   make lint     # golangci-lint
-   make test     # go test -race ./internal/...
-   ```
+## Layout
 
-4. Open a pull request against `main` with a clear description of the change
-   and the motivation behind it.
+See [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md). Skills are markdown files in `skills/`; each needs a title, then a "Use when" line. The library test checks this.
 
-## Code Style
+## Benchmarks
 
-- Follow standard Go formatting (`make format` runs `gofmt` and `goimports`).
-- Run `go vet` (included in `make vet`) and address reported issues.
-- Add or update tests for new behavior, especially in `internal/`.
-- Keep documentation in sync (update `README.md` and `docs/` when behavior
-  changes).
+`drogonclaw bench bench/juice-shop.json --strict` runs the engine against the local Juice Shop. Add labelled specs in `bench/`. Label only findings you have checked by hand against the live target.
 
-## Reporting Security Issues
+## Commits
 
-Do not open a public issue for vulnerabilities. Follow the process in
-[SECURITY.md](SECURITY.md).
-
-## License
-
-By contributing, you agree that your contributions are licensed under the
-GNU AGPL v3, the same license as the project (see [LICENSE](LICENSE)).
+Keep commits focused. Do not commit `target/`, databases, reports, or anything under `juice/` or `.claude/`.

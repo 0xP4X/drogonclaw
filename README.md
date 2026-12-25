@@ -1,349 +1,162 @@
 # DrogonClaw
 
-<div align="center">
-  <img src="assets/logo.png" alt="DrogonClaw Logo" width="300" />
-</div>
+DrogonClaw is a web application security assessment tool written in Rust. It has two layers:
 
-<div align="center">
+- **A deterministic engine** runs concurrent checks (ports, headers, exposed files, crawling, injection tests, access comparison) and records a finding only when a stored response proves it.
+- **A model-driven agent** chooses the next step with a language model, using the engine's tools plus an optional sandbox, intercepting proxy, headless browser, skill library, web search, and parallel child agents. The model cannot record a finding by itself: a finding is accepted only when its quoted text appears in evidence the engine stored.
 
-[![CI](https://github.com/0xP4X/drogonclaw/actions/workflows/CI-CD.yml/badge.svg)](https://github.com/0xP4X/drogonclaw/actions/workflows/CI-CD.yml)
-[![License](https://img.shields.io/badge/license-AGPL%20v3-000000?logo=gnu&logoColor=white)](LICENSE)
-[![Go](https://img.shields.io/badge/Go-1.26.1-00ADD8?logo=go&logoColor=white)](https://go.dev)
-[![Platform](https://img.shields.io/badge/platform-Linux%20only-important)](docs/INDEX.md)
-[![Docker](https://img.shields.io/badge/sandbox-Docker-2496ED?logo=docker&logoColor=white)](docker-compose.yml)
-[![Security](https://img.shields.io/badge/security-policy-0f766e)](SECURITY.md)
+Every finding carries the request, the response status and the excerpt that proved it. Reports include CVSS 3.1 scores. `drogonclaw runs verify` replays stored findings to check that they still reproduce.
 
-</div>
+DrogonClaw is for authorized testing. Non-local targets need `--authorized`, and every request and shell command is checked against the scope you set.
 
-> **Autonomous AI-Powered Penetration Testing Platform**
-
-DrogonClaw is an autonomous AI agent that plans, executes, and adapts penetration tests against target infrastructure. It operates as a **ReAct-based intelligence core** with persistent memory, parallel subagents, learned attack patterns, and sandboxed tool execution.
-
-[Quick Start](#quick-start) | [Capabilities](#capabilities) | [Architecture](#architecture) | [Tools](docs/TOOLS.md) | [Commands](#commands) | [Development](#development) | [Setup Guide](docs/setup.md)
-
----
-
-## Warning
-
-> [!WARNING]
-> **Linux Only — Authorized Testing Only**
-> DrogonClaw is designed for **Linux-based operating systems** (Kali, Ubuntu, Debian). It relies on Linux-specific networking APIs, filesystem permissions, and process management. **Never** use it against systems without explicit written authorization.
-
----
-
-## Capabilities
-
-### Core Engine
-- **ReAct Orchestration** — Hand-rolled Go reasoning loop (no Node.js/LangChain overhead) with mission planning, evidence verification, and self-correction.
-- **Persistent Intelligence Graph** — JSON-backed memory storing targets, assets, ports, services, vulnerabilities, credentials, and flags with typed relationships.
-- **Sandboxed Execution** — Docker-isolated tool execution with host fallback that fails closed.
-- **Structured Tool Wrappers** — Typed wrappers for 10+ pentest tools with best-practice flag defaults.
-
-### Intelligence & Exploitation
-- **7-State Exploit Parser** — Every exploit attempt classified into actionable states: `SUCCESS_SHELL`, `SUCCESS_SILENT`, `PATCHED`, `FILTERED`, `WRONG_ARCH`, `AUTH_REQUIRED`, `CRASHED`.
-- **Verified Exploit Templates** — Pre-compiled chains for critical CVEs (EternalBlue, Log4Shell, PrintNightmare, MS08-067, Spring4Shell).
-- **Active Directory Arsenal** — Impacket/BloodHound wrappers (Kerberoasting, Pass-the-Hash, DCSync).
-- **Dual-Layer CVE Intelligence** — Rolling 120-day NVD cache + offline database of 100 classic CTF/pentest CVEs.
-- **Binary Triage** — Automated `checksec`, `strings`, `nm`, `gdb` fed into LLM context.
-
-### New Capabilities (Scrapling + Hermes Inspired)
-- **Session Persistence** — Persistent cookie jars per domain. Login once, enumerate everything across tool calls. ([docs/SESSION_MANAGEMENT.md](docs/SESSION_MANAGEMENT.md))
-- **Adaptive Rate Limiting (AutoThrottle)** — Per-domain rate control that speeds up when targets allow and backs off on 429/503. Respects `Retry-After` headers.
-- **Response Caching** — Tool responses cached to disk for retry without re-hitting targets.
-- **WAF Detection & Bypass Hints** — Detects Cloudflare, Akamai, AWS WAF, ModSecurity, Imperva, Sucuri with actionable bypass guidance.
-- **Skill Learning** — After verified successes, techniques are saved as reusable skills. Future targets get automatically matched against learned patterns. ([docs/SKILL_LEARNING.md](docs/SKILL_LEARNING.md))
-- **Parallel Subagents** — Independent recon/exploitation tasks run concurrently with dependency-aware scheduling. 3-5x faster recon. ([docs/SUBAGENTS.md](docs/SUBAGENTS.md))
-
-### Safety & Control
-- **Human-in-the-Loop (HitL)** — Dangerous actions halt for operator approval with tiered risk levels.
-- **Autonomous Code Gates** — Script execution, ghost tools, and reverse shells always require approval.
-- **Prompt Injection Defense** — External tool outputs sanitized before LLM context injection.
-- **Dynamic Skill Denylist** — dangerous command patterns blocked (reverse shells, `curl|sh`, `chmod 777`, etc.).
-- **Memory Failure Loops** — Failed command syntax tracked globally; agent cannot repeat the same mistake.
-
-### Interfaces
-- **TUI** — Professional terminal interface with sidebar, status bar, command palette (Ctrl+P), leader key system (Ctrl+X).
-- **Telegram C2 Gateway** — Remote mobile control via Telegram bot.
-- **Headless Daemon** — Runs without terminal for automated scanning.
-
----
-
-## Quick Start
-
-### Requirements
-
-- Go `1.26+`
-- Docker (daemon running, for sandbox execution)
-
-### Install (From Source)
+## Build and test
 
 ```bash
-git clone https://github.com/0xP4X/drogonclaw.git
-cd drogonclaw
-go mod tidy
-go build -o drogonclaw ./cmd/drogonclaw/
+cargo build --workspace --release      # binary: target/release/drogonclaw
+cargo test --workspace
 ```
 
-DrogonClaw is distributed only through GitHub — there is no npm or package-manager release.
+The tests start local fixture servers. They need no internet, no model, and no API key. The browser and Docker tests are skipped when Chromium or Docker is not available.
 
-### Configure
-
-Run the interactive setup wizard:
+## Quick start
 
 ```bash
-./drogonclaw setup
+drogonclaw pentest http://127.0.0.1:3000/ --ports 3000          # engine scan
+drogonclaw runs show 1                                           # stored run
+drogonclaw runs verify 1                                         # replay each finding
+drogonclaw scope check --scope app.example.com https://app.example.com/
 ```
 
-The wizard configures:
-1. **Authorization** — Scope/compliance acknowledgement
-2. **Neural Provider** — OpenRouter, NVIDIA NIM, OpenAI, Google Gemini, or Ollama
-3. **Credentials** — Provider API key
-4. **Remote C2** (optional) — Telegram bot token + chat ID
-5. **Secondary API Keys** (optional) — GitHub, Shodan, VirusTotal, Brave Search, Hunter.io, Exa
+Run `drogonclaw` with no arguments to open the console (`/setup` on first run, `/scan`, `/key`, `/model`, `/help`).
 
-Configuration stored in `~/.drogonclaw/config.json` (owner read/write only).
-
-### Start
+## Engine scans
 
 ```bash
-./drogonclaw
+drogonclaw pentest https://app.example.com/ --authorized --scope app.example.com
+drogonclaw pentest http://127.0.0.1:8080/ --json --no-record
 ```
 
-### Daemon Mode (Headless)
+| Option | Meaning |
+|---|---|
+| `--scope` | Comma-separated hosts, `*.domain`, IPs or CIDRs. Default: the target host. Loopback is always in scope. |
+| `--ports` | Ports to connect to, such as `80,443,8000-8100`, or `none`. Default: the target's own port. |
+| `--max-requests` | Hard cap on requests across all agents. |
+| `--concurrency`, `--per-host`, `--timeout` | Limits on parallel requests, per host, and per request in seconds. |
+| `--max-pages`, `--max-depth` | Crawl limits. |
+| `--inject-agents` | Number of parallel injection agents. |
+| `--login-url`, `--login-user`, `--login-user-field`, `--login-pass-field`, `--login-form`, `--token-pointer` | Authenticated scan. The password is read only from `DROGONCLAW_PASSWORD`. |
+| `--auth-header`, `--auth-cookie` | Supply credentials directly. Values are visible in the process list. |
+| `--json`, `--no-record` | JSON output; skip saving the run. |
+
+The engine's checks, and the evidence each one needs before it reports a finding:
+
+| Agent | Checks | Proof required |
+|---|---|---|
+| `ports` | TCP connect scan of the listed ports | connection accepted |
+| `headers` | HSTS, CSP, clickjacking, nosniff, version banners, cookie flags, CORS (reflected origin, credentials, wildcard), HTTP TRACE | the header's absence or value in the response |
+| `discover` | Wordlist paths: `.git/config`, `.env`, directory listings, actuator, phpinfo, server-status, metrics, API specs | a content signature that a soft-404 baseline does not produce |
+| `crawl` | Links, forms, API paths in JavaScript, secrets (masked), source maps, external redirect destinations | the matched text, masked where it is a secret |
+| `auth` | Login as the operator's account (stops if it fails) | HTTP success and a token or session |
+| `access` | Authenticated GET endpoints requested again without credentials | identical JSON response without credentials (Medium for sensitive names, Info otherwise) |
+| `inject-N` | Reflection, error-based SQL injection, blind SQL injection, open redirect (with allowlist bypass), path traversal, template injection, stack traces, JSON login SQL injection and authentication bypass | the specific response change each check describes; a control request must not show it |
+
+Findings that describe one root cause are merged in reports: SQL checks on one parameter count as one weakness, and header checks are merged per host. The run history keeps every raw finding.
+
+## Model-driven agent
 
 ```bash
-./drogonclaw daemon
+export NVIDIA_API_KEY='...'          # or OPENAI_API_KEY / ANTHROPIC_API_KEY; ollama needs no key
+drogonclaw agent "Assess the product search for SQL injection, then finish." \
+  --target http://127.0.0.1:3000/ --provider nvidia --model <model-id> --max-steps 12
 ```
 
----
+- **Providers.** `ollama` (default, local), `nvidia` (OpenAI-compatible), `openai`, `anthropic`. Keys come from the environment or the console's `/key` command.
+- **Tools.** The model can call: `http`, `probe`, `crawl`, `test`, `headers`, `port`, `finding`, `candidate`, `threat_model`, `unknown`, `resolve`, `skill`, `parallel`, `browser`, `web_search`, `proxy_list`, `proxy_view`, `proxy_replay`, `read_file`, `list_dir`, `write_file`, `shell`, `ask_user`, `finish`. Each tool's arguments are checked against a schema before it runs.
+- **Evidence.** Each response gets an id such as `E3`. A `finding` must quote text from that evidence, and it must include `counterevidence` and a `confidence`.
+- **Limits.** `--max-steps`, the request budget, a repeat guard, a no-progress stop (four steps in a row that add nothing), and the scope check on every request.
+- **Skills.** Workflow files in `./skills` (or `--skills DIR`). The library has 34 checklists for web vulnerability classes, API and authorization checks, business logic and race conditions.
+- **Parallel children.** `parallel` runs up to four child agents at once. They share the request budget. Children cannot start children, use the shell, or ask you questions.
 
-## Supported Providers
-
-| Provider | Config Key | Notes |
-| --- | --- | --- |
-| OpenRouter | `openrouter` | Multi-model gateway; live model list with curated fallback |
-| NVIDIA NIM | `nvidia` | High-performance inference (Nemotron, Qwen, DeepSeek, Llama) |
-| OpenAI | `openai` | Direct API (`gpt-4o`, `gpt-4o-mini`) |
-| Google Gemini | `gemini` | Enterprise reasoning (`gemini-2.5-pro`, `gemini-2.5-flash`) |
-| Ollama | `ollama` | Offline runtime; set `OLLAMA_BASE_URL` |
-
----
-
-## Architecture
-
-```mermaid
-flowchart TD
-    subgraph UI ["User Interfaces"]
-        CLI["CLI / TUI"]
-        TG["Telegram C2"]
-        DAEMON["Headless Daemon"]
-    end
-
-    subgraph Core ["DrogonClaw Engine (Go)"]
-        Orchestrator["ReAct Orchestrator"]
-        Planner["Mission Planner"]
-        Evidence["Evidence Validator"]
-        Graph[("Intelligence Graph")]
-        LootDB[("LootDB (SQLite)")]
-    end
-
-    subgraph Intelligence ["Intelligence Layer"]
-        Skills["Skill Learner"]
-        Sessions["Session Manager"]
-        Throttle["AutoThrottle"]
-        Cache["Response Cache"]
-        WAF["WAF Detector"]
-    end
-
-    subgraph Execution ["Execution Layer"]
-        Swarm["Swarm Commander"]
-        Subagents["Parallel Subagents"]
-        Sandbox["Docker Sandbox"]
-        Tools["Tool Wrappers"]
-    end
-
-    Target((("Target Network")))
-
-    UI --> Orchestrator
-    Orchestrator --> Planner
-    Orchestrator --> Evidence
-    Orchestrator <--> Graph
-    Orchestrator --> Skills
-    Orchestrator --> Subagents
-    Subagents --> Swarm
-    Swarm --> Sandbox
-    Sandbox --> Tools
-    Tools --> Sessions
-    Sessions --> Throttle
-    Sessions --> Cache
-    Tools --> WAF
-    Tools --> LootDB
-    Tools --> Target
-```
-
-For detailed architecture documentation, see [ARCHITECTURE.md](ARCHITECTURE.md).
-
----
-
-## Commands
-
-### Keyboard Shortcuts
-
-| Shortcut | Action |
-| --- | --- |
-| `Ctrl+P` | Command palette |
-| `Ctrl+A` | Toggle autopilot |
-| `Ctrl+B` | Toggle sidebar |
-| `Ctrl+S` | Show status |
-| `Ctrl+D` | Show cost |
-| `Ctrl+E` | Open pager |
-| `Ctrl+Y` | Copy output |
-| `Ctrl+T` | Toggle tool detail panel |
-| `Ctrl+C` | Abort execution |
-| `Ctrl+X` then `b/n/l/m/t/e/x/q` | Leader key commands |
-
-### Slash Commands
-
-Every command below is registered in `internal/tui/commands.go` and appears in `/help`.
-
-**Tasks**
-| Command | Description |
-| --- | --- |
-| `/mode [name\|off]` | Select the attack workflow methodology (`/mode` lists them) |
-| `/analyze <target>` | Classify a target and suggest an attack path |
-| `/profile <target>` | Build a passive intelligence profile |
-| `/ctf <file-or-dir>` | Run local CTF artifact triage and solver |
-| `/swarm <objective>` | Dispatch a parallel sub-agent swarm |
-| `/skills [query]` | List and search available execution modules |
-
-**Settings**
-| Command | Description |
-| --- | --- |
-| `/config [set KEY VALUE]` | View settings, or change one (e.g. `/config set EVASION high`) |
-| `/providers` | Provider keys and endpoints |
-| `/theme [name]` | Switch color theme |
-| `/models [name\|index]` | Pick or switch the LLM model at runtime |
-| `/auto [on\|off]` | Toggle autopilot, which auto-accepts long-running tools (`Ctrl+A`) |
-| `/toolset [coder\|arsenal]` | Switch the agent interface |
-
-Runtime keys for `/config set`: `EVASION` (alias `OPSEC`: `off`, `low`, `medium`, `high`), `ISOLATION` (alias `SANDBOX`: `on`, `off`), `EXECUTION_MODE` (alias `AUTOPILOT`: `manual`, `autonomous`), `THEME`, `TOOLSET`, `AI_PROVIDER`, `AI_MODEL`.
-
-**Session**
-| Command | Description |
-| --- | --- |
-| `/help` | Command reference |
-| `/status` | Session metrics: phase, activity, tools run, findings |
-| `/cost` | Token usage and estimated cost |
-| `/health` | Environment diagnostics: Docker, dependencies, sandbox |
-| `/timeline` | Execution log: when each tool ran, its duration, and results |
-| `/findings` | Findings and loot from this session |
-| `/setup` | Run the configuration wizard |
-| `/new` | Clear session memory (asks for `yes` to confirm) |
-| `/resume` | Resume an interrupted run from its last checkpoint |
-| `/copy` | Export the transcript to the clipboard and a file |
-| `/clear` | Clear the visible output |
-| `/exit` (`/quit`) | Exit |
-
-**Interface**
-| Command | Description |
-| --- | --- |
-| `/sidebar` | Toggle the sidebar (`Ctrl+B`) |
-| `/subagents` | Toggle the live subagent panel (`Ctrl+X` then `s`) |
-
----
-
-## Development
+### Workspace, shell and sandbox
 
 ```bash
-make build           # Build binary
-make test            # Run tests with race detection
-make lint            # Run golangci-lint
-make run             # Build and launch TUI
-make daemon          # Build and run headless
-make docker-compose  # Start Docker Compose services
-make test-cover      # Tests with coverage
-make format          # Format code
-make vet             # Run go vet
-make skills          # Regenerate skill manifest
-make doctor          # System diagnostics
-make clean           # Clean build artifacts
+drogonclaw agent "..." --target http://127.0.0.1:3000/ --workspace ./work --sandbox --sandbox-network host
 ```
 
-### Repository Structure
+- `--workspace DIR` lets the agent list, read and write files in that folder, and run shell commands there. Each command and write needs your approval (`[y/N]`), and each request is labelled by risk (`deletes_data`, `changes_target`, `disrupts_service`, `review`).
+- `--sandbox [IMAGE]` runs shell commands in a Docker container. The default image, `drogonclaw/scanners:latest`, is built from `containers/scanners/Dockerfile` (nmap, sqlmap, ffuf, curl, jq, netcat, dig, Python with requests). The container sees only the workspace, runs with all capabilities dropped and a read-only root, and runs as the workspace owner.
+- `--sandbox-network` chooses the network:
+  - `none` (default): no network.
+  - `host`: the host's network. The container can reach every service on this machine, and the scope check covers only the command text.
+  - `scoped`: an outbound allowlist enforced by iptables. The target's host and port are always allowed. `--sandbox-allow host[:port]` adds more; wildcards are refused. The firewall is set up as root, then the command runs as the workspace owner with no firewall rights. Local targets are reached through the Docker bridge gateway, which the container sees as `$DC_HOST`.
+- `--sandbox-cap NET_RAW` grants a capability, for example for nmap SYN scans.
+- `--host-shell` runs commands directly on this machine. Use it only if you accept that.
+- `--judge` lets the model pre-review commands the rules do not classify. A command the judge marks safe runs without asking; the judge can never approve a write or a command in a risky category. Capped at 20 reviews per run.
 
+### Intercepting proxy
+
+`--proxy` (needs `--workspace`, or `--browser`) starts a local proxy on 127.0.0.1. Shell commands receive `HTTP_PROXY` and `HTTPS_PROXY`.
+- Plain HTTP is forwarded through the scope check and the request budget, and recorded in full. `Authorization`, cookie and `Set-Cookie` values are redacted.
+- HTTPS uses CONNECT. The tunnel's contents are not decrypted, so only the host and the fact of the tunnel are recorded.
+- The agent can `proxy_list` recent traffic, `proxy_view` one response (which becomes evidence it can quote), and `proxy_replay` a request through the same checks.
+- Scoped sandbox containers cannot reach the proxy. Use `--sandbox-network host` for it.
+
+### Browser
+
+`--browser` lets the agent render pages in headless Chromium (`--browser-binary`, default `chromium`), so JavaScript runs. The browser's traffic goes through the proxy, so every request a page makes is scope-checked, including loopback requests. The rendered DOM becomes evidence. The browser cannot click, type or submit forms yet.
+
+### Web search
+
+`--search-url http://host:port/search` gives the agent a `web_search` tool that queries a SearXNG endpoint with JSON output. DrogonClaw has no default search provider, so queries go only to the endpoint you name. Queries that name the target are refused, and each run may make 10 searches. Search results are observations, not evidence.
+
+## Verifying stored findings
+
+```bash
+drogonclaw runs verify 1 [--authorized]
 ```
-cmd/drogonclaw/          CLI entrypoint
-internal/
-  agent/                 ReAct orchestrator, tools, subagents, skill learning
-  httputil/              Session management, AutoThrottle, response cache, WAF detection
-  memory/                Intelligence graph, loot DB, action journal
-  sandbox/               Docker sandbox execution
-  shell/                 Shell manager
-  shellutil/             Shared shell utilities
-  skills/                Skill manifest loader
-  tui/                   Terminal UI (Bubbletea + Lipgloss)
-  cvss/                  CVSS v3.1 scoring
-  core/                  HitL, mission planning, loot types
-  redteam/               Exploitation, evasion, lateral movement, post-exploitation
-  ghost/                 Anti-forensics
-  c2/                    C2 infrastructure
-  cloud/                 Cloud recon (AWS, Azure, GCP)
-  intel/                 OSINT feeds, Shodan, VirusTotal
-  mitre/                 MITRE ATT&CK mapping
-  adapt/                 Adaptive skill management
-  whitebox/              White-box assessment
-  benchmark/             Performance benchmarks
-  billing/               Cost tracking
-docs/                    Documentation
-skills/                  Executable module definitions
-scripts/                 Build and asset scripts
-assets/                  Logos and charts
+
+Each stored finding is replayed through the scope check and the budget. The verdicts:
+
+- **REPRODUCED.** The status matches and the evidence text, or the header, is still there.
+- **CHANGED.** The status differs now.
+- **NOT FOUND.** The status matches but the evidence text is gone.
+- **UNVERIFIABLE.** The replay cannot prove the finding, with the reason: POST bodies are not stored, the excerpt is masked (email or secret), the evidence compares two requests, or the header check is not supported yet.
+- **ERROR.** The request failed.
+
+Replay also checks open ports by TCP connect and the supported header findings (CSP, HSTS, nosniff, clickjacking, CORS wildcard).
+
+## Reports, history and storage
+
+- `drogonclaw solve URL` writes Markdown and JSON reports to `--report-dir`.
+- The agent's reports list verified findings with CVSS scores, merged root causes, the counterevidence and confidence recorded for each finding, the candidate hypotheses and their outcomes, the threat model, and the coverage log.
+- Runs are stored in `~/.drogonclaw-rs/runs.db` (override with `--db` or `DROGONCLAW_RS_DB`). `--no-record` skips storage. The store refuses databases from a newer schema version.
+- The console keeps its settings in `config.json` beside the database. Passwords are never saved; keys are saved only with owner-only file permissions.
+
+## Benchmark
+
+```bash
+drogonclaw bench bench/juice-shop.json --strict
 ```
 
----
+Runs the engine (no model, no API cost) against a target and scores recall against labelled findings, forbidden findings, unlabelled findings, requests and time. `bench/juice-shop.json` labels 11 findings checked by hand against the local Juice Shop. The benchmark guards against regressions on those findings. It does not measure coverage of everything Juice Shop contains, and it does not measure the model agent.
 
-## Documentation
+## Console
 
-| Document | Description |
-| --- | --- |
-| [ARCHITECTURE.md](ARCHITECTURE.md) | Detailed architecture with all subsystems |
-| [docs/TUI.md](docs/TUI.md) | TUI guide, shortcuts, themes, commands |
-| [docs/PROVIDERS.md](docs/PROVIDERS.md) | Provider setup and switching guide |
-| [docs/TOOLS.md](docs/TOOLS.md) | Complete tool reference catalog |
-| [docs/SESSION_MANAGEMENT.md](docs/SESSION_MANAGEMENT.md) | Sessions, throttle, cache, WAF detection |
-| [docs/SKILL_LEARNING.md](docs/SKILL_LEARNING.md) | Learned attack patterns system |
-| [docs/SUBAGENTS.md](docs/SUBAGENTS.md) | Parallel execution framework |
-| [docs/setup.md](docs/setup.md) | Detailed setup guide |
-| [CONTRIBUTING.md](CONTRIBUTING.md) | Contribution guidelines |
-| [SECURITY.md](SECURITY.md) | Vulnerability reporting |
-| [CHANGELOG.md](CHANGELOG.md) | Version history |
+`drogonclaw` (or `drogonclaw tui`) opens the console: a transcript, a prompt box, slash commands, a live panel for scans and agent runs, and saved preferences. Esc stops a running scan or agent. Ctrl+C clears the prompt; twice on an empty prompt exits.
 
----
+## Security notes
 
-## Security
+- Scope is checked before every request and every shell command. Out-of-scope hosts named in commands are refused before anyone is asked.
+- Passwords and tokens are read from the environment, redacted in previews and reports, and never written to a run record.
+- Email addresses in evidence are masked. Secrets are shown only as a short prefix.
+- Shell commands and file writes need approval unless an allowlist entry matches.
 
-DrogonClaw is built for authorized security testing only. Report vulnerabilities via [SECURITY.md](SECURITY.md). Never deploy against networks without explicit written consent.
+## Known limits
 
-## Contributing
+- The model agent has not been measured against a benchmark yet; its results depend on the model you choose.
+- The engine does not test stored or DOM-based XSS by execution, SSRF, command injection, XML external entities, GraphQL, authorization across roles, or race conditions. The skills describe how the agent can test these, but the engine has no automated checks for them.
+- No network infrastructure, cloud, mobile or Active Directory testing.
+- HTTPS traffic through the proxy is not decrypted.
+- The browser cannot click or type.
 
-See [CONTRIBUTING.md](CONTRIBUTING.md). Ensure `make build`, `make lint`, and `make test` pass before submitting PRs.
-
-## Disclaimer
-
-DrogonClaw is designed for **authorized security testing only**. Always ensure you have explicit permission before testing any system. Unauthorized access to computer systems is illegal.
-
-## License
-
-GNU AGPL v3
-
----
-
-## Star History
-
-<a href="https://star-history.com/#0xP4X/drogonclaw&Date">
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="https://api.star-history.com/svg?repos=0xP4X/drogonclaw&type=Date&theme=dark" />
-    <source media="(prefers-color-scheme: light)" srcset="https://api.star-history.com/svg?repos=0xP4X/drogonclaw&type=Date" />
-    <img alt="Star History Chart" src="https://api.star-history.com/svg?repos=0xP4X/drogonclaw&type=Date" />
-  </picture>
-</a>
+See [`docs/PENTEST_ROADMAP.md`](docs/PENTEST_ROADMAP.md) for the plan, and [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) for how the crates fit together.
