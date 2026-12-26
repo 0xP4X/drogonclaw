@@ -185,7 +185,7 @@ mod tests {
         let app = fresh("first");
         assert_eq!(app.mode, Mode::Setup);
         let s = screen(&app, 110, 32);
-        assert!(s.contains("DrogonClaw"), "{s}");
+        assert!(s.contains("drogonclaw"), "{s}");
         assert!(s.contains("Welcome. Let's set your defaults."), "{s}");
     }
 
@@ -411,5 +411,34 @@ mod tests {
         press(&mut app, &rt, KeyCode::Enter);
         assert!(text(&app).contains("ends 1234"), "{}", text(&app));
         assert!(!text(&app).contains("SECRETVALUE"));
+    }
+
+    #[test]
+    fn the_header_shows_state_and_the_footer_lists_the_keys() {
+        let app = existing("chrome");
+        let shot = screen(&app, 100, 30);
+        assert!(shot.lines().next().unwrap().contains("drogonclaw"), "{shot}");
+        assert!(shot.contains("● idle"), "{shot}");
+        assert!(shot.lines().last().unwrap().contains("commands"), "{shot}");
+    }
+
+    #[test]
+    fn typing_a_slash_opens_the_command_menu_with_a_selection() {
+        let mut app = existing("menu");
+        app.input = "/".into();
+        let shot = screen(&app, 100, 30);
+        assert!(shot.contains("commands 1/"), "{shot}");
+        assert!(shot.contains("▸ /scan"), "{shot}");
+    }
+
+    #[test]
+    fn a_running_assessment_gets_a_card_with_each_agent() {
+        let mut app = existing("card");
+        fake_running(&mut app);
+        let shot = screen(&app, 100, 30);
+        assert!(shot.contains("assessment · http://127.0.0.1:3000/"), "{shot}");
+        assert!(shot.contains("✓ ports"), "{shot}");
+        assert!(shot.contains("● crawl"), "{shot}");
+        assert!(shot.lines().last().unwrap().contains("stop"), "{shot}");
     }
 }

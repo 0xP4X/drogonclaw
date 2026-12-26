@@ -212,30 +212,20 @@ fn short_path(path: &std::path::Path) -> String {
     }
 }
 
-pub fn welcome_card(prefs: &Prefs, db: &std::path::Path, first_run: bool) -> Vec<String> {
-    let mut body = vec![
-        format!("◆ DrogonClaw {VERSION}"),
-        format!("native web assessment · agent {} / {}", prefs.agent_provider, prefs.agent_model),
-        String::new(),
-        format!("default target   {}", prefs.default_target),
-        format!("run history      {}", short_path(db)),
+pub fn welcome_rows(prefs: &Prefs, db: &std::path::Path, first_run: bool) -> Vec<Row> {
+    let mut rows = vec![
+        Row { kind: Kind::Dim, text: format!("native web assessment · agent {} / {}", prefs.agent_provider, prefs.agent_model) },
+        Row { kind: Kind::Plain, text: String::new() },
+        Row { kind: Kind::Plain, text: format!("  default target  {}", prefs.default_target) },
+        Row { kind: Kind::Dim, text: format!("  run history     {}", short_path(db)) },
     ];
     if first_run {
-        body.push(String::new());
-        body.push("First run: type /setup to choose defaults, or start with /scan.".into());
+        rows.push(Row { kind: Kind::Plain, text: String::new() });
+        rows.push(Row { kind: Kind::Accent, text: "  First run: type /setup to choose defaults, or start with /scan.".into() });
     }
-    body.push(String::new());
-    body.push("/scan     run an assessment".into());
-    body.push("/setup    default target, login and theme".into());
-    body.push("/help     every command and key".into());
-    let width = body.iter().map(|l| l.chars().count()).max().unwrap_or(20) + 2;
-    let mut out = vec![format!("╭{}╮", "─".repeat(width))];
-    for line in body {
-        let pad = width - 1 - line.chars().count();
-        out.push(format!("│ {line}{} │", " ".repeat(pad.saturating_sub(1))));
-    }
-    out.push(format!("╰{}╯", "─".repeat(width)));
-    out
+    rows.push(Row { kind: Kind::Plain, text: String::new() });
+    rows.push(Row { kind: Kind::Dim, text: "  Type / to see every command. /scan starts an assessment.".into() });
+    rows
 }
 
 impl App {
@@ -264,9 +254,7 @@ impl App {
             frame: 0,
             exit_armed: None,
         };
-        for line in welcome_card(&prefs, &app.db, first_run) {
-            app.rows.push(Row { kind: Kind::Accent, text: line });
-        }
+        app.rows.extend(welcome_rows(&prefs, &app.db, first_run));
         app.rows.push(Row { kind: Kind::Plain, text: String::new() });
         if first_run {
             app.begin_setup(true);
@@ -452,9 +440,8 @@ impl App {
                 self.run = None;
                 self.rows.clear();
                 self.password = None;
-                for line in welcome_card(&self.prefs, &self.db, false) {
-                    self.rows.push(Row { kind: Kind::Accent, text: line });
-                }
+                let rows = welcome_rows(&self.prefs, &self.db, false);
+                self.rows.extend(rows);
                 self.push(Kind::Dim, "fresh session. Saved defaults and runs are kept.");
             }
             "/clear" => self.clear_screen(),

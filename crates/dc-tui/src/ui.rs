@@ -104,13 +104,16 @@ pub fn transcript_slice(rows: &[Row], width: usize, height: usize, scroll: usize
     rows[start..end].to_vec()
 }
 
+const MENU_ROWS: usize = 8;
+
 pub fn draw(f: &mut Frame, app: &App) {
     let p = palette(&app.prefs.theme);
     let area = f.area();
     let items = app.menu_items();
-    let menu_h = items.len() as u16;
+    let menu_h = if items.is_empty() { 0 } else { items.len().min(MENU_ROWS) as u16 + 2 };
     let panel_h = live_panel_height(app);
     let chunks = Layout::vertical([
+        Constraint::Length(1),
         Constraint::Min(3),
         Constraint::Length(panel_h),
         Constraint::Length(menu_h),
@@ -119,22 +122,55 @@ pub fn draw(f: &mut Frame, app: &App) {
     ])
     .split(area);
 
-    transcript(f, chunks[0], app, &p);
+    header(f, chunks[0], app, &p);
+    transcript(f, chunks[1], app, &p);
     if panel_h > 0 {
-        live_panel(f, chunks[1], app, &p);
+        live_panel(f, chunks[2], app, &p);
     }
     if menu_h > 0 {
-        menu(f, chunks[2], app, &p, &items);
+        menu(f, chunks[3], app, &p, &items);
     }
-    input_box(f, chunks[3], app, &p);
-    status(f, chunks[4], app, &p);
+    input_box(f, chunks[4], app, &p);
+    footer(f, chunks[5], app, &p);
 }
 
 fn live_panel_height(app: &App) -> u16 {
     match app.run.as_ref() {
-        Some(run) if run.status == RunStatus::Running => 1 + run.agents.len().min(8) as u16,
+        Some(run) if run.status == RunStatus::Running => 3 + run.agents.len().min(8) as u16,
         _ => 0,
     }
+}
+
+fn header(f: &mut Frame, area: Rect, app: &App, p: &Palette) {
+    let brand = format!(" ◆ drogonclaw {VERSION} ");
+    let (state, state_color) = match app.run.as_ref().map(|r| r.status) {
+        Some(RunStatus::Running) => ("  ● running ", p.ok),
+        _ => ("  ● idle ", p.dim),
+    };
+    let target = match app.run.as_ref() {
+        Some(run) => run.target.clone(),
+        None => app.prefs.default_target.clone(),
+    };
+    let model = format!(" {} · {} ", app.prefs.agent_provider, app.prefs.agent_model);
+    let right_width = model.chars().count() as u16;
+    let cols = Layout::horizontal([
+        Constraint::Length(brand.chars().count() as u16),
+        Constraint::Min(1),
+        Constraint::Length(right_width),
+    ])
+    .split(area);
+    f.render_widget(
+        Paragraph::new(Span::styled(brand, Style::default().fg(Color::Black).bg(p.accent).add_modifier(Modifier::BOLD))),
+        cols[0],
+    );
+    f.render_widget(
+        Paragraph::new(Line::from(vec![
+            Span::styled(state, Style::default().fg(state_color)),
+            Span::styled(format!("· {target}"), Style::default().fg(p.dim)),
+        ])),
+        cols[1],
+    );
+    f.render_widget(Paragraph::new(Span::styled(model, Style::default().fg(p.faint))), cols[2]);
 }
 
 fn transcript(f: &mut Frame, area: Rect, app: &App, p: &Palette) {
@@ -147,40 +183,82 @@ fn live_panel(f: &mut Frame, area: Rect, app: &App, p: &Palette) {
     let Some(run) = app.run.as_ref() else {
         return;
     };
+    let block = Block::default()
+        .borders(Borders::ALL)
+        .border_type(BorderType::Rounded)
+        .border_style(Style::default().fg(p.accent))
+        .title(Span::styled(format!(" assessment · {} ", run.target), Style::default().fg(p.accent).add_modifier(Modifier::BOLD)));
+    let inner = block.inner(area);
+    f.render_widget(block, area);
+
     let spin = SPINNER[(app.frame as usize / 2) % SPINNER.len()];
     let elapsed = run.started.elapsed().as_secs();
+    let findings_color = if run.findings.is_empty() { p.dim } else { p.high };
     let mut lines = vec![Line::from(vec![
-        Span::styled(format!("{spin} "), Style::default().fg(p.accent)),
-        Span::styled(format!("{} · {} · {elapsed}s · {} requests · {} findings", run.target, run.phase, run.requests, run.findings.len()), Style::default().fg(p.text)),
-        Span::styled("  esc to stop", Style::default().fg(p.dim)),
+        Span::styled(format!("{spin} {}", run.phase), Style::default().fg(p.accent).add_modifier(Modifier::BOLD)),
+        Span::styled(format!("   {elapsed}s   "), Style::default().fg(p.dim)),
+        Span::styled(format!("{} requests", run.requests), Style::default().fg(p.text)),
+        Span::styled("   ", Style::default()),
+        Span::styled(format!("{} findings", run.findings.len()), Style::default().fg(findings_color)),
+        Span::styled("   esc to stop", Style::default().fg(p.faint)),
     ])];
     for (name, agent) in run.agents.iter().take(8) {
-        let (mark, text, color) = if agent.done {
-            let color = if agent.status.starts_with("error") { p.err } else { p.ok };
-            ("✓", format!("{name:<10} {} req · {} findings", agent.requests, agent.findings), color)
+        let (icon, status_text, color) = if agent.done {
+            if agent.status.starts_with("error") {
+                ("✗", format!("error: {}", agent.status), p.err)
+            } else {
+                ("✓", "done".to_string(), p.ok)
+            }
         } else {
-            ("▸", format!("{name:<10} running"), p.accent)
+            ("●", "running".to_string(), p.accent)
         };
-        lines.push(Line::from(Span::styled(format!("  {mark} {text}"), Style::default().fg(color))));
+        let findings_style = Style::default().fg(if agent.findings > 0 { p.high } else { p.dim });
+        lines.push(Line::from(vec![
+            Span::styled(format!("  {icon} "), Style::default().fg(color)),
+            Span::styled(format!("{name:<11}"), Style::default().fg(p.text)),
+            Span::styled(format!("{status_text:<22}"), Style::default().fg(color)),
+            Span::styled(format!("{:>6} req", agent.requests), Style::default().fg(p.dim)),
+            Span::styled(format!("   {:>3} findings", agent.findings), findings_style),
+        ]));
     }
-    f.render_widget(Paragraph::new(lines), area);
+    f.render_widget(Paragraph::new(lines), inner);
 }
 
 fn menu(f: &mut Frame, area: Rect, app: &App, p: &Palette, items: &[&crate::commands::Command]) {
     let sel = app.menu_sel.min(items.len().saturating_sub(1));
+    let start = if sel >= MENU_ROWS { sel + 1 - MENU_ROWS } else { 0 };
+    let block = Block::default()
+        .borders(Borders::ALL)
+        .border_type(BorderType::Rounded)
+        .border_style(Style::default().fg(p.faint))
+        .title(Span::styled(format!(" commands {}/{} ", sel + 1, items.len()), Style::default().fg(p.dim)));
+    let inner = block.inner(area);
+    f.render_widget(block, area);
+
     let lines: Vec<Line> = items
         .iter()
         .enumerate()
+        .skip(start)
+        .take(MENU_ROWS)
         .map(|(i, c)| {
-            let usage = if c.args.is_empty() { c.name.to_string() } else { format!("{} {}", c.name, c.args) };
-            let base = if i == sel { Style::default().bg(p.selected) } else { Style::default() };
+            let active = i == sel;
+            let mut name = Style::default().fg(p.accent).add_modifier(Modifier::BOLD);
+            let mut dim = Style::default().fg(p.dim);
+            if active {
+                name = name.bg(p.selected);
+                dim = dim.bg(p.selected);
+            }
+            let marker = if active { "▸ " } else { "  " };
+            let args = if c.args.is_empty() { String::new() } else { format!(" {}", c.args) };
             Line::from(vec![
-                Span::styled(format!(" {usage:<46}"), base.fg(p.accent).add_modifier(if i == sel { Modifier::BOLD } else { Modifier::empty() })),
-                Span::styled(format!(" {}", c.desc), base.fg(p.dim)),
+                Span::styled(marker, name),
+                Span::styled(format!("{:<12}", c.name), name),
+                Span::styled(format!("{:<28}", args.chars().take(28).collect::<String>()), dim),
+                Span::styled(c.desc, dim),
             ])
         })
         .collect();
-    f.render_widget(Paragraph::new(lines), area);
+    f.render_widget(Paragraph::new(lines), inner);
 }
 
 fn input_box(f: &mut Frame, area: Rect, app: &App, p: &Palette) {
@@ -200,11 +278,11 @@ fn input_box(f: &mut Frame, area: Rect, app: &App, p: &Palette) {
             p.accent,
         ),
         Mode::Normal => (
-            String::new(),
+            " prompt ".to_string(),
             "Type / for commands, or /scan <url> to start an assessment".to_string(),
             "❯ ",
             app.input.clone(),
-            p.faint,
+            p.accent,
         ),
     };
     let block = Block::default()
@@ -224,20 +302,22 @@ fn input_box(f: &mut Frame, area: Rect, app: &App, p: &Palette) {
     f.set_cursor_position((x.min(inner.right().saturating_sub(1)), inner.y));
 }
 
-fn status(f: &mut Frame, area: Rect, app: &App, p: &Palette) {
-    let left = if app.run_active() {
-        "esc stop the assessment · ctrl+c twice to exit".to_string()
+fn footer(f: &mut Frame, area: Rect, app: &App, p: &Palette) {
+    let keys: Vec<(&str, &str)> = if app.run_active() {
+        vec![("esc", "stop"), ("ctrl+c", "clear")]
     } else {
         match app.mode {
-            Mode::Password => "enter saves the password · esc cancels".into(),
-            Mode::Setup => "enter continues · esc leaves setup without saving".into(),
-            Mode::Normal => "/ commands · esc clear · tab complete · ctrl+d exit · pgup/pgdn scroll".into(),
+            Mode::Password => vec![("enter", "save password"), ("esc", "cancel")],
+            Mode::Setup => vec![("enter", "continue"), ("esc", "leave setup")],
+            Mode::Normal => vec![("/", "commands"), ("tab", "complete"), ("pgup/pgdn", "scroll"), ("ctrl+l", "clear"), ("ctrl+d", "exit")],
         }
     };
-    let right = format!("DrogonClaw {VERSION} · {} / {}", app.prefs.agent_provider, app.prefs.agent_model);
-    let cols = Layout::horizontal([Constraint::Min(10), Constraint::Length(right.chars().count() as u16 + 1)]).split(area);
-    f.render_widget(Paragraph::new(Span::styled(format!(" {left}"), Style::default().fg(p.dim))), cols[0]);
-    f.render_widget(Paragraph::new(Span::styled(right, Style::default().fg(p.faint))), cols[1]);
+    let mut spans = Vec::new();
+    for (key, label) in keys {
+        spans.push(Span::styled(format!(" {key} "), Style::default().fg(Color::Black).bg(p.dim)));
+        spans.push(Span::styled(format!(" {label}   "), Style::default().fg(p.dim)));
+    }
+    f.render_widget(Paragraph::new(Line::from(spans)), area);
 }
 
 #[cfg(test)]
