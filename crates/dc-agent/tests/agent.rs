@@ -517,8 +517,8 @@ async fn a_structured_tool_call_runs_like_a_text_action() {
     let target = fixture().await;
     let model = NativeModel {
         replies: std::sync::Mutex::new(std::collections::VecDeque::from(vec![
-            dc_llm::Reply { text: "map the search".into(), call: Some(dc_llm::ToolCall { name: "http".into(), arguments: serde_json::json!({"url": "/rest/products/search?q=apple"}) }) },
-            dc_llm::Reply { text: "done".into(), call: Some(dc_llm::ToolCall { name: "finish".into(), arguments: serde_json::json!({"summary": "mapped"}) }) },
+            dc_llm::Reply { text: "map the search".into(), call: Some(dc_llm::ToolCall { name: "http".into(), arguments: serde_json::json!({"url": "/rest/products/search?q=apple"}) }), usage: Default::default() },
+            dc_llm::Reply { text: "done".into(), call: Some(dc_llm::ToolCall { name: "finish".into(), arguments: serde_json::json!({"summary": "mapped"}) }), usage: Default::default() },
         ])),
         tools_seen: std::sync::Mutex::new(0),
     };
@@ -554,7 +554,7 @@ impl dc_agent::Model for KeyedModel {
         let mut scripts = self.scripts.lock().unwrap();
         let key = scripts.keys().find(|k| text.contains(&format!("Objective: {k}"))).cloned().ok_or("no script for this agent")?;
         let line = scripts.get_mut(&key).unwrap().pop_front().ok_or_else(|| format!("script for {key} exhausted"))?;
-        Ok(dc_llm::Reply { text: line, call: None })
+        Ok(dc_llm::Reply { text: line, call: None, usage: Default::default() })
     }
 }
 
@@ -687,4 +687,84 @@ async fn shell_traffic_is_recorded_by_the_proxy_and_its_response_can_be_quoted()
     assert!(seen.iter().any(|t| t.starts_with("E1 ")), "{seen:?}");
     assert!(out.findings.iter().any(|f| f.check == "sql-error"), "{:?}", out.findings);
     let _ = std::fs::remove_dir_all(dir);
+}
+
+#[tokio::test]
+async fn three_invalid_replies_in_a_row_stop_the_run_without_using_the_steps() {
+    let (out, _events) = drive(&["not json", "still not json", "nope", r#"{"tool":"finish","args":{"summary":"late"}}"#], 6).await;
+    assert!(out.stop.starts_with("the model gave three replies"), "{}", out.stop);
+    assert!(out.steps <= 3, "invalid replies must not count as steps beyond the limit: {}", out.steps);
+}
+
+#[tokio::test]
+async fn a_finding_with_a_wrong_evidence_id_lists_the_ids_it_can_cite() {
+    let (_out, events) = drive(
+        &[
+            r#"{"tool":"http","args":{"url":"/rest/products/search?q=%27"}}"#,
+            r#"{"tool":"finding","args":{"evidence":"E9","quote":"SQLITE_ERROR","check":"sql-error","title":"x","severity":"high","counterevidence":"a generic error page could show this text","confidence":"high"}}"#,
+            r#"{"tool":"finish","args":{"summary":"done"}}"#,
+        ],
+        6,
+    )
+    .await;
+    let seen = observations(&events);
+    assert!(seen.iter().any(|t| t.contains("Cite one of the recent observations") && t.contains("E1")), "{seen:?}");
+}
+
+/// Makes one distinct request per call and reports the same token usage for each call.
+struct Spending {
+    calls: std::sync::atomic::AtomicUsize,
+}
+
+impl dc_agent::Model for Spending {
+    async fn reply(&self, _messages: &[dc_llm::Message], _tools: &[dc_llm::ToolSpec]) -> Result<dc_llm::Reply, String> {
+        let n = self.calls.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        Ok(dc_llm::Reply {
+            text: String::new(),
+            call: Some(dc_llm::ToolCall { name: "http".into(), arguments: serde_json::json!({ "url": format!("/rest/products/search?q=call{n}") }) }),
+            usage: dc_llm::Usage { input_tokens: 1000, output_tokens: 200 },
+        })
+    }
+}
+
+fn spending() -> Spending {
+    Spending { calls: std::sync::atomic::AtomicUsize::new(0) }
+}
+
+#[tokio::test]
+async fn cost_cap_stops_the_run_and_reports_what_was_spent() {
+    let target = fixture().await;
+    // 1,200 tokens a call at $1 per million tokens is $0.0012 a call: the ninth call takes the total to $0.0108.
+    let price = dc_llm::Price { input_per_mtok: 1.0, output_per_mtok: 1.0 };
+    let model = dc_agent::Budgeted::new(spending(), Some(price), Some(0.01));
+    let outcome = run(&config(target, 50), &model, web(), None, &dc_agent::DenyAll).await;
+    assert!(outcome.stop.starts_with("cost budget reached"), "{}", outcome.stop);
+    assert_eq!(outcome.usage, dc_llm::Usage { input_tokens: 9000, output_tokens: 1800 });
+}
+
+#[tokio::test]
+async fn cost_warning_is_sent_once_at_eighty_percent() {
+    let target = fixture().await;
+    let price = dc_llm::Price { input_per_mtok: 1.0, output_per_mtok: 1.0 };
+    let model = dc_agent::Budgeted::new(spending(), Some(price), Some(0.01));
+    let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+    let _ = run(&config(target, 50), &model, web(), Some(tx), &dc_agent::DenyAll).await;
+    let mut notes = Vec::new();
+    while let Ok(event) = rx.try_recv() {
+        if let AgentEvent::Note(text) = event {
+            if text.contains("80%") {
+                notes.push(text);
+            }
+        }
+    }
+    assert_eq!(notes.len(), 1, "{notes:?}");
+}
+
+#[tokio::test]
+async fn a_cost_cap_without_a_price_refuses_to_run_unpriced() {
+    let target = fixture().await;
+    let model = dc_agent::Budgeted::new(spending(), None, Some(1.0));
+    let outcome = run(&config(target, 5), &model, web(), None, &dc_agent::DenyAll).await;
+    assert!(outcome.stop.starts_with("the cost cap needs a price"), "{}", outcome.stop);
+    assert_eq!(outcome.requests, 0);
 }

@@ -61,6 +61,40 @@ pub struct ToolCall {
 pub struct Reply {
     pub text: String,
     pub call: Option<ToolCall>,
+    /// Tokens this call used, as the provider reported them (zero when it reported none).
+    pub usage: Usage,
+}
+
+/// Tokens one or more model calls used.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Usage {
+    pub input_tokens: u64,
+    pub output_tokens: u64,
+}
+
+impl Usage {
+    pub fn add(&mut self, other: Usage) {
+        self.input_tokens = self.input_tokens.saturating_add(other.input_tokens);
+        self.output_tokens = self.output_tokens.saturating_add(other.output_tokens);
+    }
+}
+
+/// What the operator pays for a model, in USD per million tokens.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Price {
+    pub input_per_mtok: f64,
+    pub output_per_mtok: f64,
+}
+
+impl Price {
+    pub fn cost(&self, usage: Usage) -> f64 {
+        usage.input_tokens as f64 * self.input_per_mtok / 1_000_000.0 + usage.output_tokens as f64 * self.output_per_mtok / 1_000_000.0
+    }
+}
+
+fn usage_at(object: Option<&Value>, input: &str, output: &str) -> Usage {
+    let read = |key: &str| object.and_then(|o| o.get(key)).and_then(Value::as_u64).unwrap_or(0);
+    Usage { input_tokens: read(input), output_tokens: read(output) }
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -251,7 +285,7 @@ fn chain(e: &reqwest::Error) -> String {
 
 pub fn extract_reply(provider: &Provider, body: &Value) -> Result<Reply, LlmError> {
     match provider {
-        Provider::Ollama { .. } => Ok(Reply { text: extract_text(provider, body)?, call: None }),
+        Provider::Ollama { .. } => Ok(Reply { text: extract_text(provider, body)?, call: None, usage: usage_at(Some(body), "prompt_eval_count", "eval_count") }),
         Provider::OpenAi { .. } => {
             let message = body.pointer("/choices/0/message");
             let text = message.and_then(|m| m.get("content")).and_then(Value::as_str).unwrap_or("").to_string();
@@ -267,7 +301,7 @@ pub fn extract_reply(provider: &Provider, body: &Value) -> Result<Reply, LlmErro
                     Some(ToolCall { name, arguments: serde_json::from_str(raw).unwrap_or_else(|_| json!({})) })
                 });
             finish_check(&text, call.is_some(), finish)?;
-            Ok(Reply { text, call })
+            Ok(Reply { text, call, usage: usage_at(body.get("usage"), "prompt_tokens", "completion_tokens") })
         }
         Provider::Anthropic { .. } => {
             let blocks = body.get("content").and_then(Value::as_array).cloned().unwrap_or_default();
@@ -278,7 +312,7 @@ pub fn extract_reply(provider: &Provider, body: &Value) -> Result<Reply, LlmErro
             if text.trim().is_empty() && call.is_none() {
                 return Err(LlmError::Shape("no text in the reply".into()));
             }
-            Ok(Reply { text, call })
+            Ok(Reply { text, call, usage: usage_at(body.get("usage"), "input_tokens", "output_tokens") })
         }
     }
 }
@@ -352,6 +386,32 @@ mod tests {
         let spec = build_request(&Provider::OpenAi { base_url: "https://x".into(), api_key: "k2".into() }, &req());
         assert!(spec.headers.contains(&("authorization".into(), "Bearer k2".into())));
         assert_eq!(spec.body["response_format"]["type"], "json_object");
+    }
+
+    #[test]
+    fn usage_is_read_from_each_provider_reply() {
+        let o = Provider::OpenAi { base_url: String::new(), api_key: String::new() };
+        let r = extract_reply(&o, &json!({"choices": [{"message": {"content": "x"}, "finish_reason": "stop"}], "usage": {"prompt_tokens": 120, "completion_tokens": 30}})).unwrap();
+        assert_eq!(r.usage, Usage { input_tokens: 120, output_tokens: 30 });
+        let a = Provider::Anthropic { base_url: String::new(), api_key: String::new() };
+        let r = extract_reply(&a, &json!({"content": [{"type": "text", "text": "y"}], "usage": {"input_tokens": 7, "output_tokens": 9}})).unwrap();
+        assert_eq!(r.usage, Usage { input_tokens: 7, output_tokens: 9 });
+        let ol = Provider::Ollama { base_url: String::new() };
+        let r = extract_reply(&ol, &json!({"message": {"content": "z"}, "prompt_eval_count": 11, "eval_count": 13})).unwrap();
+        assert_eq!(r.usage, Usage { input_tokens: 11, output_tokens: 13 });
+        let r = extract_reply(&o, &json!({"choices": [{"message": {"content": "x"}}]})).unwrap();
+        assert_eq!(r.usage, Usage::default(), "a reply with no usage counts as zero");
+    }
+
+    #[test]
+    fn usage_adds_up_and_price_turns_tokens_into_dollars() {
+        let mut total = Usage::default();
+        total.add(Usage { input_tokens: 1_000_000, output_tokens: 40 });
+        total.add(Usage { input_tokens: 0, output_tokens: 60 });
+        assert_eq!(total, Usage { input_tokens: 1_000_000, output_tokens: 100 });
+        let p = Price { input_per_mtok: 3.0, output_per_mtok: 15.0 };
+        let cost = p.cost(Usage { input_tokens: 1_000_000, output_tokens: 100_000 });
+        assert!((cost - 4.5).abs() < 1e-9, "{cost}");
     }
 
     #[test]

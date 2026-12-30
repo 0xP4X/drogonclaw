@@ -1,0 +1,103 @@
+{
+  "name": "vulnerable build (ground truth: one weakness per class)",
+  "build": "vulnerable",
+  "max_requests": 3000,
+  "expect": [
+    {
+      "check": "sql-error",
+      "url_contains": "/rest/products/search",
+      "param": "q"
+    },
+    {
+      "check": "boolean-sqli",
+      "url_contains": "/rest/products/search"
+    },
+    {
+      "check": "auth-bypass-sqli",
+      "url_contains": "/rest/user/login"
+    },
+    {
+      "check": "sql-error",
+      "url_contains": "/search"
+    },
+    {
+      "check": "reflected-unencoded",
+      "url_contains": "/search"
+    },
+    {
+      "check": "template-injection",
+      "url_contains": "/tpl"
+    },
+    {
+      "check": "open-redirect",
+      "url_contains": "/redirect"
+    },
+    {
+      "check": "path-traversal",
+      "url_contains": "/file"
+    },
+    {
+      "check": "stack-trace-exposed",
+      "url_contains": "/api/err"
+    },
+    {
+      "check": "git-config-exposed",
+      "url_contains": "/.git/config"
+    },
+    {
+      "check": "directory-listing",
+      "url_contains": "/ftp/"
+    },
+    {
+      "check": "sourcemap-exposed",
+      "url_contains": "app.js"
+    },
+    {
+      "check": "secret-aws-key",
+      "url_contains": "app.js"
+    },
+    {
+      "check": "http-trace-enabled"
+    },
+    {
+      "check": "cors-reflects-origin-with-credentials"
+    },
+    {
+      "check": "server-version-disclosed"
+    },
+    {
+      "check": "x-powered-by-disclosed"
+    },
+    {
+      "check": "csp-missing"
+    },
+    {
+      "check": "nosniff-missing"
+    },
+    {
+      "check": "clickjacking-protection-missing"
+    },
+    {
+      "check": "cookie-httponly-missing"
+    },
+    {
+      "check": "cookie-samesite-missing"
+    },
+    {
+      "check": "sql-error",
+      "url_contains": "/rest/user/login"
+    },
+    {
+      "check": "reflected-unencoded",
+      "url_contains": "/tpl"
+    },
+    {
+      "check": "secret-generic",
+      "url_contains": "app.js"
+    }
+  ],
+  "ignore": [
+    "open-port"
+  ],
+  "note": "HSTS and Secure-cookie checks apply only over HTTPS; this fixture serves HTTP, so they are not in the ground truth. The last three rules were added after the first run found them in the fixture."
+}

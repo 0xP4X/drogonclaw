@@ -2,6 +2,7 @@ use dc_engine::{AuthSetup, Config, Event, Finding, RunReport};
 use dc_scope::Scope;
 use reqwest::Url;
 use serde::{Deserialize, Serialize};
+use std::collections::HashMap;
 use std::path::PathBuf;
 use std::process::ExitCode;
 use std::time::Duration;
@@ -9,7 +10,18 @@ use std::time::Duration;
 #[derive(Deserialize, Clone, Debug)]
 pub struct Spec {
     pub name: String,
-    pub target: String,
+    /// The app to test: a URL, or `build` below.
+    #[serde(default)]
+    pub target: Option<String>,
+    /// `vulnerable` or `patched`: start that build of the bundled fixture app and test it.
+    #[serde(default)]
+    pub build: Option<String>,
+    /// Every finding on this target is a false positive. Use it for a patched build.
+    #[serde(default)]
+    pub clean: bool,
+    /// Checks that describe the target rather than a weakness, such as open-port. Not scored.
+    #[serde(default)]
+    pub ignore: Vec<String>,
     #[serde(default)]
     pub ports: Vec<u16>,
     #[serde(default = "default_requests")]
@@ -45,6 +57,7 @@ impl Rule {
 #[derive(Serialize, Debug, PartialEq)]
 pub struct Score {
     pub name: String,
+    pub clean: bool,
     pub expected: usize,
     pub matched: usize,
     pub recall: f64,
@@ -52,6 +65,7 @@ pub struct Score {
     pub forbidden_hits: Vec<String>,
     pub unlabelled: Vec<String>,
     pub findings: usize,
+    pub ignored: usize,
     pub requests: u64,
     pub elapsed_ms: i64,
     pub stop: String,
@@ -61,21 +75,23 @@ pub fn score(spec: &Spec, report: &RunReport) -> Score {
     let missed: Vec<Rule> = spec.expect.iter().filter(|r| !report.findings.iter().any(|f| r.matches(f))).cloned().collect();
     let matched = spec.expect.len() - missed.len();
     let recall = if spec.expect.is_empty() { 1.0 } else { matched as f64 / spec.expect.len() as f64 };
-    let forbidden_hits: Vec<String> = report
-        .findings
-        .iter()
-        .filter(|f| spec.forbid.iter().any(|r| r.matches(f)))
-        .map(|f| format!("{} {} {:?}", f.check, f.url, f.param))
-        .collect();
-    let unlabelled: Vec<String> = report
-        .findings
-        .iter()
-        .filter(|f| !spec.expect.iter().any(|r| r.matches(f)) && !spec.forbid.iter().any(|r| r.matches(f)))
-        .map(|f| format!("{} {} {:?}", f.check, f.url, f.param))
-        .collect();
+    let describe = |f: &Finding| format!("{} {} {:?}", f.check, f.url, f.param);
+    let scored: Vec<&Finding> = report.findings.iter().filter(|f| !spec.ignore.contains(&f.check)).collect();
+    let ignored = report.findings.len() - scored.len();
+    let forbidden_hits: Vec<String> = if spec.clean {
+        scored.iter().map(|f| describe(f)).collect()
+    } else {
+        scored.iter().filter(|f| spec.forbid.iter().any(|r| r.matches(f))).map(|f| describe(f)).collect()
+    };
+    let unlabelled: Vec<String> = if spec.clean {
+        Vec::new()
+    } else {
+        scored.iter().filter(|f| !spec.expect.iter().any(|r| r.matches(f)) && !spec.forbid.iter().any(|r| r.matches(f))).map(|f| describe(f)).collect()
+    };
     let stop = report.agents.iter().map(|a| a.status.clone()).collect::<Vec<_>>().join(", ");
     Score {
         name: spec.name.clone(),
+        clean: spec.clean,
         expected: spec.expect.len(),
         matched,
         recall,
@@ -83,6 +99,7 @@ pub fn score(spec: &Spec, report: &RunReport) -> Score {
         forbidden_hits,
         unlabelled,
         findings: report.findings.len(),
+        ignored,
         requests: report.requests,
         elapsed_ms: report.ended_ms - report.started_ms,
         stop,
@@ -105,11 +122,34 @@ fn load(path: &PathBuf) -> Result<Spec, String> {
     if spec.expect.iter().chain(spec.forbid.iter()).any(|r| r.check.is_none() && r.url_contains.is_none() && r.param.is_none()) {
         return Err(format!("{}: every rule needs check, url_contains or param", path.display()));
     }
+    match (&spec.target, &spec.build) {
+        (Some(_), Some(_)) => return Err(format!("{}: give a target or a build, not both", path.display())),
+        (None, None) => return Err(format!("{}: give a target or a build", path.display())),
+        (None, Some(build)) if dc_fixtures::Build::parse(build).is_none() => return Err(format!("{}: unknown build {build:?}; use vulnerable or patched", path.display())),
+        _ => {}
+    }
     Ok(spec)
 }
 
-async fn run_one(spec: &Spec) -> Result<RunReport, String> {
-    let target = Url::parse(&spec.target).map_err(|e| format!("{}: bad target: {e}", spec.name))?;
+/// The URL a spec tests. A bundled build is started once and shared by every spec that names it.
+async fn resolve_target(spec: &Spec, started: &mut HashMap<String, u16>) -> Result<String, String> {
+    if let Some(name) = &spec.build {
+        let build = dc_fixtures::Build::parse(name).ok_or_else(|| format!("{}: unknown build {name:?}", spec.name))?;
+        let port = match started.get(name) {
+            Some(port) => *port,
+            None => {
+                let port = dc_fixtures::spawn(build).await.map_err(|e| format!("cannot start the {name} build: {e}"))?;
+                started.insert(name.clone(), port);
+                port
+            }
+        };
+        return Ok(format!("http://127.0.0.1:{port}/"));
+    }
+    spec.target.clone().ok_or_else(|| format!("{}: needs a target or a build", spec.name))
+}
+
+async fn run_one(spec: &Spec, target: &str) -> Result<RunReport, String> {
+    let target = Url::parse(target).map_err(|e| format!("{}: bad target: {e}", spec.name))?;
     let host = target.host_str().ok_or_else(|| format!("{}: target has no host", spec.name))?.to_string();
     let scope = Scope::parse(&[host.clone()]);
     let ports = if spec.ports.is_empty() { vec![target.port_or_known_default().unwrap_or(80)] } else { spec.ports.clone() };
@@ -137,6 +177,7 @@ async fn run_one(spec: &Spec) -> Result<RunReport, String> {
 pub async fn bench_command(args: BenchArgs) -> ExitCode {
     let mut scores = Vec::new();
     let mut failed = false;
+    let mut started = HashMap::new();
     for path in &args.specs {
         let spec = match load(path) {
             Ok(s) => s,
@@ -145,7 +186,14 @@ pub async fn bench_command(args: BenchArgs) -> ExitCode {
                 return ExitCode::from(2);
             }
         };
-        let report = match run_one(&spec).await {
+        let target = match resolve_target(&spec, &mut started).await {
+            Ok(t) => t,
+            Err(e) => {
+                eprintln!("error: {e}");
+                return ExitCode::from(2);
+            }
+        };
+        let report = match run_one(&spec, &target).await {
             Ok(r) => r,
             Err(e) => {
                 eprintln!("error: {e}");
@@ -163,17 +211,23 @@ pub async fn bench_command(args: BenchArgs) -> ExitCode {
     } else {
         for s in &scores {
             println!("{}", s.name);
-            println!("  recall        {}/{} ({:.0}%)", s.matched, s.expected, s.recall * 100.0);
-            println!("  forbidden     {}", s.forbidden_hits.len());
-            println!("  unlabelled    {}", s.unlabelled.len());
-            println!("  findings      {} (all verified by the engine)", s.findings);
+            if s.clean {
+                println!("  false positives {}", s.forbidden_hits.len());
+            } else {
+                println!("  recall        {}/{} ({:.0}%)", s.matched, s.expected, s.recall * 100.0);
+                println!("  forbidden     {}", s.forbidden_hits.len());
+                println!("  unlabelled    {}", s.unlabelled.len());
+            }
+            println!("  findings      {} (all verified by the engine; {} ignored as target description)", s.findings, s.ignored);
             println!("  requests      {}", s.requests);
+            println!("  model cost    $0.0000 (engine checks make no model calls)");
             println!("  time          {:.1} s", s.elapsed_ms as f64 / 1000.0);
             for m in &s.missed {
                 println!("  MISSED        {}", serde_json::to_string(m).unwrap_or_default());
             }
+            let label = if s.clean { "FALSE POSITIVE" } else { "FORBIDDEN" };
             for f in &s.forbidden_hits {
-                println!("  FORBIDDEN     {f}");
+                println!("  {label:<13} {f}");
             }
             for u in &s.unlabelled {
                 println!("  unlabelled    {u}");
@@ -216,7 +270,7 @@ mod tests {
     }
 
     fn spec(expect: Vec<Rule>, forbid: Vec<Rule>) -> Spec {
-        Spec { name: "demo".into(), target: "http://127.0.0.1:3000/".into(), ports: vec![], max_requests: 100, expect, forbid }
+        Spec { name: "demo".into(), target: Some("http://127.0.0.1:3000/".into()), build: None, clean: false, ignore: vec![], ports: vec![], max_requests: 100, expect, forbid }
     }
 
     fn rule(check: &str, url: &str) -> Rule {
@@ -250,6 +304,41 @@ mod tests {
         let r = Rule { check: None, url_contains: None, param: Some("q".into()) };
         assert!(r.matches(&finding("reflection", "http://x/", Some("q"))));
         assert!(!r.matches(&finding("reflection", "http://x/", Some("id"))));
+    }
+
+    #[test]
+    fn a_clean_spec_counts_every_finding_as_a_false_positive() {
+        let mut s = spec(vec![], vec![]);
+        s.clean = true;
+        let r = report(vec![finding("headers", "http://127.0.0.1:3000/", None), finding("sql-error", "http://127.0.0.1:3000/search", Some("q"))]);
+        let out = score(&s, &r);
+        assert_eq!(out.forbidden_hits.len(), 2);
+        assert!(out.unlabelled.is_empty());
+    }
+
+    #[test]
+    fn ignored_checks_are_not_scored_as_false_positives() {
+        let mut s = spec(vec![], vec![]);
+        s.clean = true;
+        s.ignore = vec!["open-port".into()];
+        let r = report(vec![finding("open-port", "tcp://127.0.0.1:3000", None), finding("headers", "http://127.0.0.1:3000/", None)]);
+        let out = score(&s, &r);
+        assert_eq!(out.ignored, 1);
+        assert_eq!(out.forbidden_hits.len(), 1);
+    }
+
+    #[test]
+    fn a_spec_names_a_target_or_a_build_but_not_both() {
+        let path = std::env::temp_dir().join(format!("dc-bench-target-{}.json", dc_engine::model::now_ms()));
+        let check = |json: &str| {
+            std::fs::write(&path, json).unwrap();
+            load(&path)
+        };
+        assert!(check(r#"{"name":"x"}"#).is_err());
+        assert!(check(r#"{"name":"x","target":"http://127.0.0.1/","build":"patched"}"#).is_err());
+        assert!(check(r#"{"name":"x","build":"other"}"#).is_err());
+        assert!(check(r#"{"name":"x","build":"patched","clean":true}"#).is_ok());
+        let _ = std::fs::remove_file(path);
     }
 
     #[test]

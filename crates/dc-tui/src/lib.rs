@@ -344,7 +344,7 @@ mod tests {
         type_text(&mut app, &rt, "/help");
         press(&mut app, &rt, KeyCode::Enter);
         let t = text(&app);
-        for cmd in commands::COMMANDS {
+        for cmd in commands::COMMANDS.iter().filter(|c| commands::listed(c)) {
             assert!(t.contains(cmd.name), "help misses {}", cmd.name);
         }
         assert!(t.contains("Esc stop a running assessment"));

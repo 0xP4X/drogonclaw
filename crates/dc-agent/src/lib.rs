@@ -14,7 +14,7 @@ pub mod policy;
 pub mod tools;
 
 pub use agent::{AgentConfig, AgentEvent, AgentOutcome, Candidate, CandidateState, Coverage, Flag, FindingNote, StepRecord, run};
-pub use model::{LlmModel, Model, ScriptedModel};
+pub use model::{Budgeted, LlmModel, Model, ScriptedModel};
 pub use registry::specs as tool_specs;
 pub use policy::{ApproveAll, Approver, DenyAll, Policy, Request};
 pub use sandbox::Sandbox;

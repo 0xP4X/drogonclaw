@@ -454,7 +454,15 @@ fn finding(state: &mut State, args: &Value) -> String {
     let id = text(args, "evidence").unwrap_or("").trim().to_string();
     let quote = text(args, "quote").unwrap_or("");
     let Some(entry) = state.ledger.get(&id).cloned() else {
-        return format!("REJECTED: no evidence {id:?}. Use an id such as E1 from an earlier observation.");
+        let n = state.ledger.len();
+        let recent: Vec<String> = state
+            .ledger
+            .since(n.saturating_sub(5))
+            .iter()
+            .map(|e| format!("{} {} -> {}", e.id, e.request.split_whitespace().take(2).collect::<Vec<_>>().join(" "), e.status))
+            .collect();
+        let choices = if recent.is_empty() { "none yet; make a request first".to_string() } else { recent.join("; ") };
+        return format!("REJECTED: no evidence {id:?}. Cite one of the recent observations: {choices}");
     };
     if quote.chars().count() < 4 {
         return "REJECTED: the quote must be at least 4 characters, copied exactly from the evidence".into();

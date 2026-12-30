@@ -8,6 +8,7 @@ members = [
     "crates/dc-agent",
     "crates/dc-tui",
     "crates/dc-cli",
+    "crates/dc-fixtures",
 ]
 
 [workspace.package]
@@ -23,6 +24,7 @@ dc-store = { path = "crates/dc-store" }
 dc-tui = { path = "crates/dc-tui" }
 dc-llm = { path = "crates/dc-llm" }
 dc-agent = { path = "crates/dc-agent" }
+dc-fixtures = { path = "crates/dc-fixtures" }
 futures-util = "0.3.34"
 regex = "1.13.2"
 reqwest = { version = "0.13.5", features = ["json"] }

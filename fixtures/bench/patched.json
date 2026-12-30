@@ -1,0 +1,9 @@
+{
+  "name": "patched build (every finding is a false positive)",
+  "build": "patched",
+  "clean": true,
+  "max_requests": 3000,
+  "ignore": [
+    "open-port"
+  ]
+}

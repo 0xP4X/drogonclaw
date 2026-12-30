@@ -253,7 +253,7 @@ fn menu(f: &mut Frame, area: Rect, app: &App, p: &Palette, items: &[&crate::comm
             Line::from(vec![
                 Span::styled(marker, name),
                 Span::styled(format!("{:<12}", c.name), name),
-                Span::styled(format!("{:<28}", args.chars().take(28).collect::<String>()), dim),
+                Span::styled(format!("{:<30} ", args.chars().take(29).collect::<String>()), dim),
                 Span::styled(c.desc, dim),
             ])
         })

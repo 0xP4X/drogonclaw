@@ -359,6 +359,7 @@ dependencies = [
  "clap",
  "dc-agent",
  "dc-engine",
+ "dc-fixtures",
  "dc-llm",
  "dc-scope",
  "dc-store",
@@ -378,6 +379,14 @@ dependencies = [
  "regex",
  "reqwest",
  "serde",
+ "serde_json",
+ "tokio",
+]
+
+[[package]]
+name = "dc-fixtures"
+version = "2.0.0"
+dependencies = [
  "serde_json",
  "tokio",
 ]

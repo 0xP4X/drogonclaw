@@ -212,6 +212,55 @@ fn short_path(path: &std::path::Path) -> String {
     }
 }
 
+pub fn describe_call(tool: &str, args: &str) -> String {
+    let value: serde_json::Value = serde_json::from_str(args).unwrap_or(serde_json::Value::Null);
+    let text = |key: &str| value.get(key).and_then(serde_json::Value::as_str).unwrap_or("").to_string();
+    match tool {
+        "http" => {
+            let method = if text("method").is_empty() { "GET".to_string() } else { text("method").to_uppercase() };
+            format!("http {method} {}", text("url"))
+        }
+        "test" => format!("test {} {}", text("url"), value.get("params").map(|p| p.to_string()).unwrap_or_default()),
+        "probe" => format!("probe {} path(s)", value.get("paths").and_then(|p| p.as_array()).map(Vec::len).unwrap_or(0)),
+        "finding" => format!("record finding: {}", text("title")),
+        "candidate" => format!("hypothesis {}: {}", text("state"), text("title")),
+        "threat_model" => "threat model".to_string(),
+        "finish" => "finish".to_string(),
+        other => format!("{other} {}", truncate(args, 100)),
+    }
+}
+
+pub fn run_report_rows(outcome: &dc_agent::AgentOutcome, elapsed: u64) -> Vec<Row> {
+    let mut rows = vec![Row { kind: Kind::Title, text: "── report ─────────────────────────────────────────".into() }];
+    if !outcome.threat_model.is_empty() {
+        rows.push(Row { kind: Kind::Dim, text: format!("Threat model: {}", truncate(&outcome.threat_model, 200)) });
+    }
+    rows.push(Row { kind: Kind::Plain, text: format!("Findings ({})", outcome.findings.len()) });
+    if outcome.findings.is_empty() {
+        rows.push(Row { kind: Kind::Dim, text: "  none verified".into() });
+    }
+    for f in &outcome.findings {
+        rows.push(Row { kind: Kind::Sev(f.severity), text: format!("  {:<6} {} — {}", sev_label(f.severity), f.title, f.url) });
+        rows.push(Row { kind: Kind::Dim, text: format!("         proof: {}", truncate(&f.evidence.excerpt.replace('\n', " "), 150)) });
+    }
+    rows.push(Row { kind: Kind::Plain, text: "How it was done".into() });
+    for (i, step) in outcome.step_log.iter().take(20).enumerate() {
+        rows.push(Row { kind: Kind::Dim, text: format!("  {:>2}. {}", i + 1, truncate(&describe_call(&step.tool, &step.args), 110)) });
+    }
+    if outcome.step_log.len() > 20 {
+        rows.push(Row { kind: Kind::Dim, text: format!("      … {} more steps", outcome.step_log.len() - 20) });
+    }
+    let open: Vec<&dc_agent::Candidate> = outcome.candidates.iter().filter(|c| c.state != dc_agent::CandidateState::Confirmed).collect();
+    if !open.is_empty() {
+        rows.push(Row { kind: Kind::Plain, text: "Not proven or not tested".into() });
+        for c in open.iter().take(10) {
+            rows.push(Row { kind: Kind::Dim, text: format!("  {:?}: {} {}", c.state, c.title, truncate(&c.reason, 80)) });
+        }
+    }
+    rows.push(Row { kind: Kind::Dim, text: format!("Ran for {elapsed}s · {} requests · {} checks recorded", outcome.requests, outcome.coverage.len()) });
+    rows
+}
+
 pub fn welcome_rows(prefs: &Prefs, db: &std::path::Path, first_run: bool) -> Vec<Row> {
     let mut rows = vec![
         Row { kind: Kind::Dim, text: format!("native web assessment · agent {} / {}", prefs.agent_provider, prefs.agent_model) },
@@ -221,10 +270,10 @@ pub fn welcome_rows(prefs: &Prefs, db: &std::path::Path, first_run: bool) -> Vec
     ];
     if first_run {
         rows.push(Row { kind: Kind::Plain, text: String::new() });
-        rows.push(Row { kind: Kind::Accent, text: "  First run: type /setup to choose defaults, or start with /scan.".into() });
+    } else {
+        rows.push(Row { kind: Kind::Plain, text: String::new() });
+        rows.push(Row { kind: Kind::Dim, text: "  Type / to see every command. /scan starts an assessment.".into() });
     }
-    rows.push(Row { kind: Kind::Plain, text: String::new() });
-    rows.push(Row { kind: Kind::Dim, text: "  Type / to see every command. /scan starts an assessment.".into() });
     rows
 }
 
@@ -282,7 +331,7 @@ impl App {
         if !self.menu_open() {
             return Vec::new();
         }
-        commands::suggest(&self.input).into_iter().take(8).collect()
+        commands::suggest(&self.input).into_iter().filter(|c| commands::listed(c)).take(8).collect()
     }
 
     pub fn menu_prev(&mut self) {
@@ -455,9 +504,9 @@ impl App {
 
     fn help(&mut self) {
         self.push(Kind::Title, "Commands");
-        for cmd in COMMANDS {
+        for cmd in COMMANDS.iter().filter(|c| crate::commands::listed(c)) {
             let usage = if cmd.args.is_empty() { cmd.name.to_string() } else { format!("{} {}", cmd.name, cmd.args) };
-            self.push(Kind::Plain, format!("  {usage:<52} {}", cmd.desc));
+            self.push(Kind::Plain, format!("  {usage:<42} {}", cmd.desc));
         }
         self.push(Kind::Title, "Keys");
         self.push(Kind::Plain, "  Enter run · Tab complete · ↑↓ menu or history · PgUp/PgDn scroll");
@@ -615,7 +664,7 @@ impl App {
             Ok(()) => {
                 self.prefs = draft;
                 self.push(Kind::Ok, format!("saved to {}", self.prefs_path.display()));
-                self.push(Kind::Dim, "The password is never saved. You are asked for it once per session, before the first scan that needs it.");
+                self.push(Kind::Dim, "Never saved. Asked once per session, before the first scan that needs it.");
             }
             Err(e) => self.push(Kind::Err, format!("setup not saved: {e}")),
         }
@@ -895,10 +944,25 @@ impl App {
             }
             return;
         }
-        let views = self.run.as_ref().map(|r| r.findings.clone());
-        match views {
-            Some(views) => self.print_findings("this session", &views),
-            None => self.push(Kind::Dim, "no assessment yet. Start one with /scan"),
+        if let Some(views) = self.run.as_ref().map(|r| r.findings.clone()) {
+            self.print_findings("this session", &views);
+            return;
+        }
+        let latest = self.open_store().and_then(|store| {
+            let runs = store.list_runs(1).map_err(|e| e.to_string())?;
+            let Some(summary) = runs.into_iter().next() else {
+                return Ok(None);
+            };
+            let detail = store.get_run(summary.id).map_err(|e| e.to_string())?;
+            Ok(detail.map(|d| (summary.id, d)))
+        });
+        match latest {
+            Ok(Some((id, detail))) => {
+                let views: Vec<FindingView> = detail.findings.iter().map(stored_view).collect();
+                self.print_findings(&format!("latest run #{id}"), &views);
+            }
+            Ok(None) => self.push(Kind::Dim, "no assessment yet. Start one with /scan"),
+            Err(e) => self.push(Kind::Err, e),
         }
     }
 
@@ -1242,7 +1306,7 @@ impl App {
                 }
                 dc_agent::AgentEvent::Thought(t) if !t.is_empty() => out.push(Row { kind: Kind::Dim, text: format!("    {}", truncate(&t, 160)) }),
                 dc_agent::AgentEvent::Thought(_) => {}
-                dc_agent::AgentEvent::Call { tool, args } => out.push(Row { kind: Kind::Plain, text: format!("  ● {tool} {}", truncate(&args, 120)) }),
+                dc_agent::AgentEvent::Call { tool, args } => out.push(Row { kind: Kind::Plain, text: format!("  ● {}", describe_call(&tool, &args)) }),
                 dc_agent::AgentEvent::Observation(o) => out.push(Row { kind: Kind::Dim, text: format!("    ⎿ {}", truncate(&o.replace('\n', " "), 160)) }),
                 dc_agent::AgentEvent::Finding(f) => {
                     run.findings += 1;
@@ -1263,6 +1327,7 @@ impl App {
                     let recorded = Store::open(&self.db).ok().and_then(|mut s| s.record_run(&report, &report.scope).ok());
                     let record_note = recorded.map(|id| format!(" · recorded #{id}")).unwrap_or_default();
                     let kind = if outcome.stop == "finished" || outcome.stop == "flag captured" { Kind::Ok } else { Kind::Warn };
+                    out.extend(run_report_rows(&outcome, elapsed));
                     out.push(Row { kind, text: format!("■ {} · {} steps · {} requests · {} findings · {elapsed}s{record_note}", outcome.stop, outcome.steps, outcome.requests, outcome.findings.len()) });
                 }
                 Err(e) => out.push(Row { kind: Kind::Err, text: format!("agent task ended: {e}") }),
@@ -1310,5 +1375,56 @@ impl App {
         self.mode = Mode::Password;
         self.pending = Pending::Key(arg.to_string());
         self.push(Kind::Accent, format!("paste the {arg} API key (typed input is hidden; it is stored owner-only in your config)"));
+    }
+}
+
+#[cfg(test)]
+mod report_tests {
+    use super::*;
+
+    #[test]
+    fn call_lines_say_what_the_agent_does_in_plain_words() {
+        assert_eq!(describe_call("http", r#"{"method":"GET","url":"/rest/products/search?q=x"}"#), "http GET /rest/products/search?q=x");
+        assert_eq!(describe_call("http", r#"{"url":"/a"}"#), "http GET /a");
+        assert_eq!(describe_call("probe", r#"{"paths":["/a","/b"]}"#), "probe 2 path(s)");
+        assert_eq!(describe_call("finding", r#"{"title":"SQL error"}"#), "record finding: SQL error");
+        assert_eq!(describe_call("finish", "{}"), "finish");
+    }
+
+    #[test]
+    fn the_run_report_names_the_findings_the_proof_and_the_steps() {
+        let outcome = dc_agent::AgentOutcome {
+            summary: "done".into(),
+            stop: "finished".into(),
+            steps: 1,
+            findings: vec![dc_engine::Finding {
+                check: "sql-error".into(),
+                title: "SQL error on search".into(),
+                severity: dc_engine::Severity::High,
+                agent: "agent".into(),
+                url: "http://127.0.0.1:3000/rest/products/search".into(),
+                param: Some("q".into()),
+                evidence: dc_engine::Evidence { request: "GET /x HTTP/1.1".into(), status: 500, excerpt: "SQLITE_ERROR near the query".into() },
+            }],
+            endpoints: vec![],
+            open_ports: vec![],
+            requests: 3,
+            flags: vec![],
+            step_log: vec![dc_agent::StepRecord { step: 1, thought: String::new(), tool: "http".into(), args: r#"{"url":"/x"}"#.into(), observation: String::new() }],
+            unknowns: vec![],
+            proxy_log: vec![],
+            threat_model: String::new(),
+            candidates: vec![],
+            coverage: vec![],
+            finding_notes: vec![],
+            usage: Default::default(),
+        };
+        let text: Vec<String> = run_report_rows(&outcome, 9).into_iter().map(|r| r.text).collect();
+        let all = text.join("\n");
+        assert!(all.contains("Findings (1)"), "{all}");
+        assert!(all.contains("SQL error on search"), "{all}");
+        assert!(all.contains("proof: SQLITE_ERROR near the query"), "{all}");
+        assert!(all.contains("How it was done"), "{all}");
+        assert!(all.contains("http GET /x"), "{all}");
     }
 }

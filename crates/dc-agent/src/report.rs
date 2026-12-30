@@ -277,6 +277,7 @@ mod tests {
             candidates: vec![Candidate { id: "C1".into(), title: "SQL injection in search".into(), state: crate::agent::CandidateState::RuledOut, reason: "quote not reproduced".into() }],
             coverage: vec![Coverage { surface: "GET /hidden".into(), check: "http".into(), outcome: "HTTP 200".into() }],
             finding_notes: vec![],
+            usage: Default::default(),
         };
         let input = ReportInput { objective: "solve", target: "http://x/", scope: "x", outcome: &outcome, elapsed_ms: 3000, generated_at: "now" };
         let md = markdown(&input);

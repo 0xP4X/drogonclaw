@@ -122,6 +122,12 @@ struct AgentArgs {
     browser: bool,
     #[arg(long, help = "ask the model to pre-review shell commands the rules do not classify; a command it marks safe runs without asking you. Costs model calls")]
     judge: bool,
+    #[arg(long, value_name = "USD", help = "stop the run once its model calls have cost this much; needs --price-input and --price-output (not for ollama)")]
+    max_cost: Option<f64>,
+    #[arg(long, value_name = "USD", help = "what the model charges per million input tokens")]
+    price_input: Option<f64>,
+    #[arg(long, value_name = "USD", help = "what the model charges per million output tokens")]
+    price_output: Option<f64>,
     #[arg(long, help = "a SearXNG search endpoint, such as http://127.0.0.1:8888/search; queries go to this service, so pick one you trust")]
     search_url: Option<String>,
     #[arg(long, default_value = "chromium", help = "the browser program to run with --browser")]
@@ -490,25 +496,41 @@ fn truncate(text: &str, max: usize) -> String {
     format!("{cut}…")
 }
 
-fn provider_for(args: &AgentArgs) -> Result<dc_llm::Provider, String> {
-    provider_from(&args.provider, args.base_url.as_deref())
+fn provider_for(args: &AgentArgs, db: &Option<PathBuf>) -> Result<dc_llm::Provider, String> {
+    provider_from(&args.provider, args.base_url.as_deref(), db)
 }
 
-fn provider_from(name: &str, base: Option<&str>) -> Result<dc_llm::Provider, String> {
+fn stored_key(provider: &str, db: &Option<PathBuf>) -> Option<String> {
+    let db_path = db.clone().unwrap_or_else(default_db_path);
+    let text = std::fs::read_to_string(db_path.with_file_name("config.json")).ok()?;
+    let value: serde_json::Value = serde_json::from_str(&text).ok()?;
+    value.get("api_keys")?.get(provider)?.as_str().filter(|k| !k.is_empty()).map(str::to_string)
+}
+
+fn key_for(env: &str, provider: &str, db: &Option<PathBuf>) -> Result<String, String> {
+    if let Ok(value) = std::env::var(env) {
+        if !value.is_empty() {
+            return Ok(value);
+        }
+    }
+    stored_key(provider, db).ok_or_else(|| format!("set {env}, or save a key with /key {provider} in the console"))
+}
+
+fn provider_from(name: &str, base: Option<&str>, db: &Option<PathBuf>) -> Result<dc_llm::Provider, String> {
     let base_url = |default: &str| base.map(str::to_string).unwrap_or_else(|| default.to_string());
     match name {
         "ollama" => Ok(dc_llm::Provider::Ollama { base_url: base_url("http://127.0.0.1:11434") }),
         "openai" => Ok(dc_llm::Provider::OpenAi {
             base_url: base_url("https://api.openai.com"),
-            api_key: std::env::var("OPENAI_API_KEY").map_err(|_| "set OPENAI_API_KEY for the openai provider".to_string())?,
+            api_key: key_for("OPENAI_API_KEY", "openai", db)?,
         }),
         "nvidia" => Ok(dc_llm::Provider::OpenAi {
             base_url: base_url("https://integrate.api.nvidia.com"),
-            api_key: std::env::var("NVIDIA_API_KEY").map_err(|_| "set NVIDIA_API_KEY in your shell for the nvidia provider".to_string())?,
+            api_key: key_for("NVIDIA_API_KEY", "nvidia", db)?,
         }),
         "anthropic" => Ok(dc_llm::Provider::Anthropic {
             base_url: base_url("https://api.anthropic.com"),
-            api_key: std::env::var("ANTHROPIC_API_KEY").map_err(|_| "set ANTHROPIC_API_KEY for the anthropic provider".to_string())?,
+            api_key: key_for("ANTHROPIC_API_KEY", "anthropic", db)?,
         }),
         other => Err(format!("unknown provider {other:?}; use ollama, nvidia, openai or anthropic")),
     }
@@ -530,7 +552,7 @@ async fn agent_command(args: AgentArgs, db: Option<PathBuf>) -> ExitCode {
     }
     let scope_csv = if args.scope.trim().is_empty() { host.clone() } else { args.scope.clone() };
     let scope = dc_scope::Scope::parse(&[scope_csv.clone()]);
-    let provider = match provider_for(&args) {
+    let provider = match provider_for(&args, &db) {
         Ok(p) => p,
         Err(e) => {
             eprintln!("error: {e}");
@@ -538,7 +560,26 @@ async fn agent_command(args: AgentArgs, db: Option<PathBuf>) -> ExitCode {
         }
     };
     let default_tokens = if args.provider == "nvidia" { 3000 } else { 400 };
+    let price = match (args.price_input, args.price_output) {
+        (Some(input), Some(output)) if input >= 0.0 && output >= 0.0 => Some(dc_llm::Price { input_per_mtok: input, output_per_mtok: output }),
+        (None, None) => None,
+        _ => {
+            eprintln!("error: --price-input and --price-output must be given together, as non-negative USD per million tokens");
+            return ExitCode::from(2);
+        }
+    };
+    if let Some(cap) = args.max_cost {
+        if !(cap > 0.0) {
+            eprintln!("error: --max-cost must be more than zero");
+            return ExitCode::from(2);
+        }
+        if price.is_none() && args.provider != "ollama" {
+            eprintln!("error: --max-cost needs --price-input and --price-output, so the cost can be measured");
+            return ExitCode::from(2);
+        }
+    }
     let model = dc_agent::LlmModel { provider, model: args.model.clone(), timeout: Duration::from_secs(300), max_tokens: args.max_tokens.unwrap_or(default_tokens) };
+    let model = dc_agent::Budgeted::new(model, price, args.max_cost);
     let web = match dc_engine::net::Web::new(scope, 5000, 4, Duration::from_secs(8)) {
         Ok(w) => w,
         Err(e) => {
@@ -623,6 +664,12 @@ async fn agent_command(args: AgentArgs, db: Option<PathBuf>) -> ExitCode {
         println!("stop      {}", outcome.stop);
         println!("steps     {}", outcome.steps);
         println!("requests  {}", outcome.requests);
+        println!("tokens    {} in, {} out", outcome.usage.input_tokens, outcome.usage.output_tokens);
+        match price {
+            Some(p) => println!("cost      ${:.4}{}", p.cost(outcome.usage), args.max_cost.map(|cap| format!(" of ${cap:.2} budget")).unwrap_or_default()),
+            None if args.provider == "ollama" => println!("cost      $0.0000 (local model)"),
+            None => println!("cost      unpriced (pass --price-input and --price-output)"),
+        }
         let groups = dc_engine::dedup::group(&outcome.findings);
         println!("findings  {} ({} observation(s) merged by root cause)", groups.len(), outcome.findings.len());
         for g in &groups {
@@ -843,7 +890,7 @@ async fn solve_command(args: SolveArgs, db: Option<PathBuf>) -> ExitCode {
         eprintln!("error: {host} is not local. Solving sends attack payloads, so add --authorized.");
         return ExitCode::from(2);
     }
-    let provider = match provider_from(&args.provider, args.base_url.as_deref()) {
+    let provider = match provider_from(&args.provider, args.base_url.as_deref(), &db) {
         Ok(p) => p,
         Err(e) => {
             eprintln!("error: {e}");

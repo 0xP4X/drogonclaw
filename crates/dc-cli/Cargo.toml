@@ -10,6 +10,7 @@ name = "drogonclaw"
 path = "src/main.rs"
 
 [dependencies]
+dc-fixtures.workspace = true
 clap = { version = "4.6.7", features = ["derive"] }
 dc-engine.workspace = true
 dc-scope.workspace = true

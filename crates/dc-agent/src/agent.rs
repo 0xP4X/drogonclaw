@@ -128,6 +128,8 @@ pub struct AgentOutcome {
     pub candidates: Vec<Candidate>,
     pub coverage: Vec<Coverage>,
     pub finding_notes: Vec<FindingNote>,
+    /// Tokens used by every model call in the run, including child agents and judge calls.
+    pub usage: dc_llm::Usage,
 }
 
 pub fn system_prompt(skills: &[(String, String)]) -> String {
@@ -160,7 +162,9 @@ fn base_prompt() -> String {
          - Open each hypothesis as a candidate. Close it as confirmed, ruled_out or proof_gap with a reason before you finish. A proof_gap says what could not be tested.\n\
          - Use finding only for a weakness you proved yourself with http or probe; quote the response body exactly. Each finding also needs counterevidence (the strongest case against it) and confidence high, medium or low.\n\
          - Each observation starts with OBSERVATION. Read it before the next step. A REPEATED note means that call was already made.\n\
-         - Call finish with a short summary when the objective is met or nothing new is worth testing.\n\
+         - Work like a careful tester: map first, form a hypothesis, prove it with the smallest request, use a control to rule out false positives, and exploit only as far as needed to show the impact.\n\
+         - Do not read, change or delete data beyond what the proof needs. Stay on the target.\n\
+         - Call finish with a summary in this form: Tested: what you covered. Proven: each weakness with the request that shows it. Not proven: hypotheses you could not confirm, and why.\n\
          - unknown {{\"question\": \"...\"}} records an open question; resolve {{\"id\": \"Q1\", \"answer\": \"...\"}} closes it.\n\
          - candidate {{\"title\": \"...\", \"state\": \"open|confirmed|ruled_out|proof_gap\", \"reason\": \"...\"}} opens or closes a hypothesis.\n\
          - threat_model {{\"text\": \"...\"}} records the threat model for the report.\n\
@@ -505,6 +509,7 @@ async fn run_loop<M: Model, A: crate::policy::Approver>(
     let mut candidates: Vec<Candidate> = Vec::new();
     let mut memory: Vec<String> = Vec::new();
     let mut judge_calls = 0usize;
+    let mut invalid_in_a_row = 0usize;
     let tool_specs: Vec<dc_llm::ToolSpec> = crate::registry::specs().into_iter().filter(|s| depth == 0 || s.name != "parallel").collect();
     let mut threat_model = String::new();
     let mut idle_steps = 0usize;
@@ -518,6 +523,10 @@ async fn run_loop<M: Model, A: crate::policy::Approver>(
         steps += 1;
         emit(AgentEvent::Step(steps));
         fold(&mut messages, &mut memory);
+        if let Some(why) = model.exhausted() {
+            stop = why;
+            break;
+        }
         let reply = match model.reply(&context_view(&messages, &memory), &tool_specs).await {
             Ok(r) => r,
             Err(e) => {
@@ -525,6 +534,9 @@ async fn run_loop<M: Model, A: crate::policy::Approver>(
                 break;
             }
         };
+        if let Some(note) = model.budget_note() {
+            emit(AgentEvent::Note(note));
+        }
         let reply_text = match &reply.call {
             Some(call) => serde_json::json!({"thought": reply.text, "tool": call.name, "args": call.arguments}).to_string(),
             None => reply.text.clone(),
@@ -532,6 +544,12 @@ async fn run_loop<M: Model, A: crate::policy::Approver>(
         messages.push(Message::assistant(reply_text.clone()));
         match actions::parse(&reply_text) {
             Err(problem) => {
+                invalid_in_a_row += 1;
+                if invalid_in_a_row >= 3 {
+                    stop = "the model gave three replies in a row that were not a valid action".into();
+                    break;
+                }
+                steps = steps.saturating_sub(1);
                 emit(AgentEvent::Note(format!("reply not usable: {problem}")));
                 step_log.push(StepRecord { step: steps, thought: String::new(), tool: "(invalid reply)".into(), args: String::new(), observation: problem.clone() });
                 messages.push(Message::user(format!(
@@ -540,6 +558,7 @@ async fn run_loop<M: Model, A: crate::policy::Approver>(
                 )));
             }
             Ok(action) => {
+                invalid_in_a_row = 0;
                 let key = format!("{}|{}", action.tool, action.args);
                 let count = seen_calls.entry(key).or_insert(0);
                 *count += 1;
@@ -777,6 +796,7 @@ async fn run_loop<M: Model, A: crate::policy::Approver>(
         candidates,
         coverage: state.coverage,
         finding_notes: state.finding_notes,
+        usage: model.usage(),
     }
 }
 
